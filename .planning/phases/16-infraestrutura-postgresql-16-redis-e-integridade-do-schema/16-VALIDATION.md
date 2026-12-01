@@ -1,7 +1,7 @@
 ---
 phase: "16"
 slug: "infraestrutura-postgresql-16-redis-e-integridade-do-schema"
-status: approved
+status: validated
 nyquist_compliant: true
 wave_0_complete: true
 created: "2026-12-01"
