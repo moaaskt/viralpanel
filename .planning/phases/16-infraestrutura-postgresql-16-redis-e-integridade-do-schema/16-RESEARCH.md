@@ -269,12 +269,11 @@ print("INFRA_REAL_PROBE_OK", db_name, pg_ver.split(",")[0], f"redis={redis_ver}"
 | A1 | Docker Desktop no host Windows inicia normalmente ao chamar `Docker Desktop.exe` e o backend WSL2 expõe `localhost:5432` e `localhost:6379` sem bloqueio de firewall/Hyper-V. | Architecture Patterns / Common Pitfalls | Se houver erro no WSL2 ou permissão do Docker Desktop, será necessário diagnóstico manual pelo usuário antes de prosseguir com `docker compose up`. |
 | A2 | Eventuais volumes Docker pré-existentes (`postgres_data` / `redis_data`) não possuem credenciais conflitantes com as definidas em `.env`. | Common Pitfalls (Pitfall 2) | Se `postgres_data` existir de outra instalação com senha distinta, `SessionLocal` e `alembic` receberão erro de autenticação até que o volume obsoleto seja reconciliado ou recriado com aprovação. |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Execução de `test_postgres_real_migration_and_strict_zero_drift` contra `viralpanel_test` no contêiner Compose vs contêiner efêmero**
+1. **RESOLVED — Execução de `test_postgres_real_migration_and_strict_zero_drift` contra `viralpanel_test` no contêiner Compose vs contêiner efêmero**
    - What we know: `docker-compose.yml` inicializa apenas o banco `viralpanel` (`POSTGRES_DB`), enquanto `tests/test_migrations.py` exige obrigatoriamente o banco `viralpanel_test` para rodar o round-trip destrutivo `downgrade base -> upgrade head`.
-   - What's unclear: Se o plano deve criar `viralpanel_test` dentro do contêiner `postgres` do Compose (`CREATE DATABASE viralpanel_test;`) para permitir rodar `pytest -vv tests/test_migrations.py` com zero skips, ou manter `viralpanel_test` efêmero na porta `5433`.
-   - Recommendation: Criar o banco isolado `viralpanel_test` dentro do próprio contêiner `postgres:16-alpine` do Compose (`docker compose exec -T postgres psql -U $POSTGRES_USER -d postgres -c "CREATE DATABASE viralpanel_test;"` quando não existir), executar `tests/test_migrations.py` com `TEST_DATABASE_URL` apontando para `viralpanel_test` (removendo as env vars em `finally`), e manter `viralpanel` intocado em `002 (head)`.
+   - Resolution: **RESOLVED** — O plano adota a criação idempotente do banco isolado `viralpanel_test` no próprio contêiner `postgres:16-alpine` do Compose, executando `pytest -vv tests/test_migrations.py` em subprocesso isolado com `TEST_DATABASE_URL` apontando para `viralpanel_test` e `ALLOW_DESTRUCTIVE_TEST_DATABASE=true`, mantendo `viralpanel` intocado em `002 (head)` (sem usar contêiner efêmero na porta `5433`).
 
 ## Environment Availability
 
