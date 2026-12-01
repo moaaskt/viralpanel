@@ -27,8 +27,8 @@ created: "2026-12-01"
 
 ## Sampling Rate
 
-- **After every task commit:** Run task-specific automated probe (`< 30s` feedback: `docker compose ps` + probe, `alembic current` + `tests/test_migrations.py` em `viralpanel_test`, sonda `SessionLocal` + `IdempotencyManager` + `/api/health` + suíte direcionada `tests/test_infra.py tests/test_idempotency.py tests/test_api.py`)
-- **After every plan wave:** Run `.venv\Scripts\pytest.exe -q` (~65s, gate de fase)
+- **After every task commit:** Run task-specific automated probe (`< 30s` feedback: `docker compose ps` + bindings/firewall + probe, `alembic current` + `tests/test_migrations.py` em `viralpanel_test` com sanitização explícita de logs, sonda `SessionLocal` + `IdempotencyManager` + `/api/health` + suíte direcionada `tests/test_infra.py tests/test_idempotency.py tests/test_api.py`)
+- **After every plan wave (Etapa obrigatória pós-Task 3):** Run `.venv\Scripts\pytest.exe -q` (~65s, gate completo de suíte; registrar resultado no `16-01-SUMMARY.md`)
 - **Before `/gsd-verify-work`:** Full suite (`tests/test_migrations.py` com `0` skips contra `viralpanel_test` + suíte completa `.venv\Scripts\pytest.exe -q`) must be green
 - **Max feedback latency:** 30 seconds (por tarefa) / 70 seconds (gate de fase)
 
@@ -38,9 +38,9 @@ created: "2026-12-01"
 
 | Task ID | Plan | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
 |---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
-| 16-01-01 | 01 | 1 | INFRA-01 | T-16-01 / T-16-03 | Docker Desktop ativo e serviços `postgres:16-alpine` (5432) + `redis:7-alpine` (6379) saudáveis sem expor segredos `.env` | infra / smoke | `docker compose ps --format json postgres redis` + sonda Python | ✅ `docker-compose.yml` | ⬜ pending |
-| 16-01-02 | 01 | 1 | INFRA-01 | T-16-02 | `alembic upgrade head` aplicado em `viralpanel` até `002 (head)` + `compare_metadata()` == `[]` + `tests/test_migrations.py` em `viralpanel_test` (`0` skips) | integration | `.venv\Scripts\alembic.exe current` + `.venv\Scripts\pytest.exe -vv tests/test_migrations.py` | ✅ `tests/test_migrations.py` | ⬜ pending |
-| 16-01-03 | 01 | 1 | INFRA-02 | T-16-01 / T-16-04 | `SessionLocal` em PostgreSQL 16 real (rollback limpo), `IdempotencyManager` em Redis 7 real (release em `finally`) e `/api/health` retornando `healthy` | integration | Sonda `.venv\Scripts\python.exe` + `.venv\Scripts\pytest.exe -q tests/test_infra.py tests/test_idempotency.py tests/test_api.py` | ✅ `src/viralpanel/database.py` | ⬜ pending |
+| 16-01-01 | 01 | 1 | INFRA-01 | T-16-01 / T-16-03 | Docker Desktop ativo, serviços `postgres:16-alpine` (5432) + `redis:7-alpine` (6379) saudáveis e exposição estritamente local (bindings + Firewall Windows validados, bloqueando se exposto) sem expor segredos `.env` | infra / security | `docker compose ps --format json postgres redis` + bindings/firewall + sonda Python | ✅ `docker-compose.yml` | ⬜ pending |
+| 16-01-02 | 01 | 1 | INFRA-01 | T-16-01 / T-16-02 | `alembic upgrade head` aplicado em `viralpanel` até `002 (head)` + `compare_metadata()` == `[]` + `tests/test_migrations.py` em `viralpanel_test` (`0` skips) com sanitização explícita de logs e exceções | integration | `.venv\Scripts\alembic.exe current` + `.venv\Scripts\pytest.exe -vv tests/test_migrations.py` (sanitizado) | ✅ `tests/test_migrations.py` | ⬜ pending |
+| 16-01-03 | 01 | 1 | INFRA-02 | T-16-01 / T-16-04 | `SessionLocal` em PostgreSQL 16 real (rollback limpo), `IdempotencyManager` em Redis 7 real (release em `finally`), `/api/health` retornando `healthy`, testes direcionados + gate obrigatório `.venv\Scripts\pytest.exe -q` registrado no SUMMARY | integration | Sonda `.venv\Scripts\python.exe` + `.venv\Scripts\pytest.exe -q tests/test_infra.py tests/test_idempotency.py tests/test_api.py` (seguido de gate obrigatório `.venv\Scripts\pytest.exe -q`) | ✅ `src/viralpanel/database.py` | ⬜ pending |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 
