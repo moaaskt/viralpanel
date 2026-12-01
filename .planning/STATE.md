@@ -1,41 +1,37 @@
 ---
 gsd_state_version: "1.0"
-milestone: v1.1
-milestone_name: ZUNTO! Visual Engine
-current_phase: 15
-current_plan: 15-01
-status: completed
+milestone: v1.2
+milestone_name: Real Autonomous Pipeline
+current_phase: 16
+current_phase_name: Não iniciada — aguardando planejamento
+status: Roadmap defined (pending review)
 stopped_at: Milestone v1.1 complete — archived to .planning/milestones/v1.1-ROADMAP.md
-last_updated: "2026-11-22T21:49:00.000Z"
-last_activity: 2026-11-22
-state_head: 318a2cdb42b1528780ad875cf058280ead850394
+last_updated: "2026-12-01T13:18:19.818Z"
+last_activity: 2026-12-01
+state_head: f4815a6789077b40c0607916e0e6d268a2a557c9
 progress:
-  total_phases: 11
-  completed_phases: 11
-  total_plans: 17
-  completed_plans: 17
-  percent: 100
-last_activity_desc: Milestone v1.1 complete and archived
+  total_phases: 3
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
 
 ## Project Reference
 
-See: [.planning/PROJECT.md](file:///.planning/PROJECT.md) (updated 2026-11-22)
+See: [.planning/PROJECT.md](file:///.planning/PROJECT.md) (updated 2026-12-01)
 
-**Core value:** Refatorar e aprimorar o pipeline de geração e composição audiovisual, elevando a qualidade dos vídeos produzidos automaticamente pelo sistema com a identidade visual ZUNTO!.  
-**Current focus:** Milestone v1.1 Complete (Archived)
+**Core value:** Automatizar 100% do ciclo de descoberta, produção e publicação de vídeos curtos de alta qualidade, comprovando na v1.2 a execução real Discovery-to-Studio sem mocks silenciosos.  
+**Current focus:** Milestone v1.2 — Real Autonomous Pipeline (Roadmap definido; aguardando revisão para planejamento da Phase 16)
 
 ## Current Position
 
-Phase: 15 (Concluída)
-Current Plan: 15-01 (Concluído)
-Total Plans in Phase: 1
-Status: Milestone v1.1 Shipped / Completed
-Last activity: 2026-11-22
-
-Progress: [██████████] 100%
+Phase: 16 (Não iniciada — aguardando planejamento)
+Plan: —
+Status: Roadmap defined (pending review)
+Last activity: 2026-12-01
 
 ## Performance Metrics
 
@@ -104,17 +100,24 @@ Progress: [██████████] 100%
 - [Phase 13.3-subtitle-vertical-realignment-and-static-mascot-avatar]: MarginV=365, MarginR=440 e mascote estático ZUNTO!
 - [Phase 14-formalizacao-da-coleta-e-scraper]: Deduplicação canônica de URLs do TikTok e tolerância a falhas yt-dlp
 - [Phase 15-database-schema-integrity-postgresql-migration-tests]: Migração 002 com 001 imutável, injeção de conexão no Alembic e zero drift verificado
+- [v1.2]: Escopo focado em Discovery-to-Studio real sem publicação social nem vídeos manuais substitutos; preservação estrita do contrato da Phase 08 (3 Assets em StudioService.produce: audio, avatar, final_video + 2 Assets de entrada em ScriptingService: source_video, source_audio)
+- [v1.2]: Alinhamento editorial integral ZUNTO! (curiosidades, ciência, tecnologia, descobertas e mistérios) em gemini.py, metadata.py e fallbacks residuais de tiktok.py
+- [v1.2]: Itens adiados para v1.3+: F-08 (Migração 003 / Asset.status), F-03 (success/completed), F-04 (FOR UPDATE SKIP LOCKED), F-05 (retry recovery) e publicação social oficial
+- [v1.2 / Phase 17]: Testes obrigatórios comprovando caminhos de falha (ausência de credenciais, falha do Edge-TTS, bloqueio de mocks em modo real) e parada após o Studio sem invocar Telegram ou PublishingService
 
 ### Roadmap Evolution
 
 - Milestone v1.0 MVP: Shipped (Phases 1-7)
 - Milestone v1.1 ZUNTO! Visual Engine: Shipped (Phases 8-15)
+- Milestone v1.2 Real Autonomous Pipeline: Planning (Phases 16-18)
 
 ### Deferred Items / Overrides
 
 | Item | Category | Description | Status | Target |
 |---|---|---|---|---|
-| `POSTGRES-16-CI-EXECUTION` | CI Evidence | Execução real de `test_postgres_real_migration_and_strict_zero_drift` no runner do GitHub Actions com `postgres:16` (homologada localmente com 100% de sucesso na Quick Task 261120-2u1) | Pending Push | GitHub Actions CI Run |
+| `POSTGRES-16-CI-EXECUTION` | CI Evidence | Execução real de `test_postgres_real_migration_and_strict_zero_drift` no runner do GitHub Actions com `postgres:16` | Verified in CI (Run `45102737583`) | GitHub Actions CI |
+| `F-08 / Migration 003` | Future Schema | Coluna `Asset.status` e migração `003` para purga TTL em `StorageManager` | Deferred to v1.3+ | Milestone v1.3+ |
+| `F-03 / F-04 / F-05` | Concurrency & API | Status canônico `completed`, `FOR UPDATE SKIP LOCKED` com fencing e recovery em retries | Deferred to v1.3+ | Milestone v1.3+ |
 
 ### Quick Tasks Completed
 
