@@ -2,7 +2,18 @@
 
 ## What This Is
 
-ViralPanel é um pipeline autônomo de geração e publicação de conteúdo viral para criadores solo. Ele automatiza 100% do ciclo de produção: descobre diariamente os vídeos em maior ascensão no TikTok dentro do nicho de desenvolvimento pessoal e motivação, extrai o tema e estrutura com Whisper, cria roteiros originais e persuasivos via Gemini 2.5 Flash, produz áudio com voz clonada (XTTS), monta o vídeo final vertical (9:16) com avatar virtual em formato reaction e legendas via FFmpeg, e agenda a publicação diretamente nas APIs oficiais do TikTok, Instagram Reels e YouTube Shorts.
+ViralPanel (marca editorial **ZUNTO!**) é um pipeline autônomo de geração e publicação de conteúdo viral para criadores solo. Ele automatiza o ciclo de produção: descobre diariamente os vídeos em maior ascensão no TikTok no nicho de curiosidades, ciência, tecnologia, descobertas e mistérios, extrai o tema e estrutura com Whisper, cria roteiros originais e persuasivos via Gemini 2.5 Flash / Groq, produz áudio neural em pt-BR (Edge-TTS com `WordBoundary`, ou XTTS opcional), monta o vídeo final vertical (9:16) com avatar virtual estático em formato reaction e legendas karaokê via FFmpeg single-pass, e prepara/orquestra a publicação nas APIs oficiais.
+
+## Current Milestone: v1.2 Real Autonomous Pipeline
+
+**Goal:** Comprovar e consolidar a execução real ponta a ponta do pipeline ZUNTO! em PostgreSQL 16 + Redis, desde a descoberta automática no TikTok até a geração, persistência e validação audiovisual do vídeo final no Studio, com proteções estritas fail-closed e sem publicação social.
+
+**Target features:**
+- Infraestrutura operacional PostgreSQL 16 + Redis via Docker Compose e migrações Alembic (`002` head) com zero schema drift
+- Discovery e Downloader reais no TikTok + transcrição Whisper + roteirista Gemini/Groq e Edge-TTS sem fallbacks silenciosos para mocks
+- Alinhamento editorial ZUNTO! completo (`PERSONA`, `PROMPT_TEMPLATE`, `MetadataGenerator.DEFAULT_HASHTAGS` e fallbacks de `TikTokDiscoveryScraper`)
+- Execução controlada com parada garantida no Studio e travas fail-closed impedindo publicação acidental ou `MockPublisher`
+- Validação técnica (`MediaQualityValidator`) e inspeção humana de um ciclo real completo persistido no PostgreSQL
 
 ## Core Value
 
@@ -10,8 +21,9 @@ Automatizar 100% do ciclo de descoberta, produção e publicação de vídeos cu
 
 ## Milestone Status
 
-- **v1.0 MVP**: Shipped (2026-11-05) — Pipeline autônomo ponta a ponta validado.
-- **v1.1 ZUNTO! Visual Engine**: Shipped (2026-11-20) — Motor de legendas karaokê desacoplado, avatar circular reaction, composition stage 9:16 com backdrop cinematográfico, roteirista Gemini e zero schema drift em PostgreSQL 16. *(Nota: Execução remota no GitHub Actions pendente de push — `POSTGRES-16-CI-EXECUTION`).*
+- **v1.0 MVP**: Shipped (2026-11-05) — Pipeline autônomo ponta a ponta validado em modo unitário/mock.
+- **v1.1 ZUNTO! Visual Engine**: Shipped (2026-11-20) — Motor de legendas karaokê desacoplado, avatar circular reaction, composition stage 9:16 com backdrop cinematográfico, roteirista Gemini e zero schema drift em PostgreSQL 16 (`POSTGRES-16-CI-EXECUTION` validada no GitHub Actions).
+- **v1.2 Real Autonomous Pipeline**: In Planning (started 2026-12-01) — Consolidação operacional, proteções fail-closed, alinhamento editorial ZUNTO! e primeira execução E2E real Discovery-to-Studio sem publicação social.
 
 ## Business Context
 
@@ -48,28 +60,39 @@ Automatizar 100% do ciclo de descoberta, produção e publicação de vídeos cu
 
 ### Active
 
-*Nenhum requisito ativo no momento. Aguardando definição do próximo ciclo de milestone.*
+- [ ] **INFRA-01**: PostgreSQL 16 e Redis operacionais via Docker Compose com migração Alembic até `002 (head)` e zero schema drift
+- [ ] **INFRA-02**: Orquestrador configurado para operar contra PostgreSQL 16 e Redis reais sem `sqlite://` ou `fakeredis`
+- [ ] **REAL-01**: Descoberta e download automáticos reais no TikTok (`TikTokDiscoveryScraper(use_fallback=False)` + `MediaDownloader`) aderentes a `config/scoring.yaml`
+- [ ] **REAL-02**: Transcrição real via `WhisperTranscriber` com portão de fala mínima e limpeza atômica de mídia órfã
+- [ ] **REAL-03**: Roteirização real via `GeminiScriptWriter`/`GroqScriptWriter` com alinhamento editorial completo ZUNTO! (`PERSONA`, `PROMPT_TEMPLATE`, `MetadataGenerator.DEFAULT_HASHTAGS` e fallbacks de `TikTokDiscoveryScraper`)
+- [ ] **REAL-04**: Síntese de voz real via `EdgeTTSVoiceSynthesizer` com trava fail-closed em `FallbackVoiceSynthesizer` quando `PIPELINE_MOCK_MODE=false`
+- [ ] **GUARD-01**: Modo de execução controlada com parada explícita após `StudioService.produce()`, sem invocar Telegram nem `PublishingService`
+- [ ] **GUARD-02**: Travas fail-closed em `PublishingService` e `build_default_services` impedindo instanciação silenciosa de `MockPublisher` e `MockTelegramClient` quando `PIPELINE_MOCK_MODE=false`
+- [ ] **E2E-01**: Execução real completa Discovery-to-Studio persistindo `PipelineRun`, `SourceVideo`, `Script`, os 2 `Asset`s de `ScriptingService` (`source_video`, `source_audio`) e os 3 `Asset`s principais do contrato de `StudioService.produce()` (`audio`, `avatar`, `final_video`), com `0` registros em `publications`
+- [ ] **E2E-02**: Validação técnica (`MediaQualityValidator`) e inspeção visual humana aprovando o vídeo `final_reaction_9x16.mp4` real produzido
 
 ### Out of Scope
 
 - Uso da API Oficial de Pesquisa do TikTok para discovery no v1 — evitado devido a restrições de aprovação burocrática; priorizado scraper próprio com Playwright + yt-dlp
 - Ferramentas agregadoras terceiras de agendamento (Buffer, Ayrshare, Hootsuite) — substituídas por integrações diretas nas APIs oficiais
-- Cores neon e layout sobrecarregado no frontend — restrição explícita de UI moderna, minimalista e limpa com Chakra UI
-- Painel Web antes do pipeline — prioridade imediata é validar a esteira de vídeo ponta a ponta (CLI/Telegram) antes de construir o dashboard administrativo completo
+- Publicação automática social (TikTok, Instagram Reels, YouTube Shorts) no escopo do `v1.2` — excluída intencionalmente desta validação para proteger contas e isolar a homologação real do Core Discovery-to-Studio
+- Substituição manual de vídeos na entrada da esteira — proibida para não mascarar falhas reais de Discovery/Downloader no TikTok
+- Migração `003` (`Asset.status` — F-08), padronização `success/completed` (F-03), `FOR UPDATE SKIP LOCKED` (F-04) e retry recovery (F-05) no `v1.2` — adiados deliberadamente para milestone futuro para manter foco cirúrgico na primeira execução serializada real
+- Cores neon e layout sobrecarregado no frontend — restrição explícita de UI moderna, minimalista e limpa com Shadcn UI (sem alterações de UI React no `v1.2`)
 
 ## Context
 
-- **Ambiente de Execução**: VPS Linux rodando Docker Compose com PostgreSQL, Redis, Celery Worker, Celery Beat, backend Python 3.12 e frontend React
-- **Arquitetura em Módulos**: Módulos independentes com contratos claros de entrada e saída (Scheduler, Discovery, Scoring, Downloader, Transcriber, Scriptwriter, Voice, Avatar, Composer, Publisher, Notifier) para permitir evolução ou troca de ferramentas sem reescrever o sistema
+- **Ambiente de Execução**: VPS Linux / host local Docker Compose com PostgreSQL 16, Redis 7, Celery Worker, Celery Beat, backend Python 3.12+ e frontend React (Shadcn UI + Tailwind CSS)
+- **Arquitetura em Módulos**: Módulos independentes com contratos claros de entrada e saída (Scheduler, Discovery, Scoring, Downloader, Transcriber, Scriptwriter, Voice, Avatar, Composer, Publisher, Notifier); contrato preservado da Phase 08 de `StudioService.produce()` retornando `final_video` e persistindo 3 `Asset`s (`audio`, `avatar`, `final_video`) além dos 2 `Asset`s de entrada do `ScriptingService` (`source_video`, `source_audio`)
 - **Direitos Autorais e Políticas**: O vídeo de origem serve estritamente para extração analítica de temas e ganchos; o roteiro gerado é 100% original e transformado para evitar penalidades de conteúdo reciclado e reivindicações de direitos autorais
 
 ## Constraints
 
-- **Tech Stack**: Python 3.12, PostgreSQL, Redis, Celery, FFmpeg, React, Chakra UI, Docker Compose
-- **LLM**: Google Gemini 2.5 Flash para geração de roteiros originais e estruturados
-- **Áudio & Vídeo**: XTTS v2 para clonagem de voz, Whisper para transcrição, FFmpeg para renderização 9:16 e composição
-- **Publicação**: APIs oficiais diretas (TikTok, Meta Graph API, YouTube Data API v3)
-- **Design de UI**: Chakra UI com paleta limpa e profissional, estritamente sem neon
+- **Tech Stack**: Python 3.12+, PostgreSQL 16, Redis, Celery, FFmpeg, React, Tailwind CSS, Shadcn UI, Docker Compose
+- **LLM**: Google Gemini 2.5 Flash (com fallback Gemini 2.5 Flash Lite e Groq Llama 3.3 70B) para geração de roteiros originais e estruturados
+- **Áudio & Vídeo**: Edge-TTS pt-BR com `WordBoundary` (e suporte modular a XTTS v2 opcional), faster-whisper para transcrição, FFmpeg single-pass para renderização 9:16 e composição
+- **Publicação**: APIs oficiais diretas (TikTok, Meta Graph API, YouTube Data API v3) — desativadas no escopo do `v1.2`
+- **Design de UI**: Shadcn UI + Tailwind CSS com paleta limpa e profissional, suporte a Dark/Light Mode, estritamente sem neon
 
 ## Key Decisions
 
@@ -78,9 +101,11 @@ Automatizar 100% do ciclo de descoberta, produção e publicação de vídeos cu
 | Scraper próprio com Playwright + yt-dlp | Controle total sobre métricas e velocidade sem custo de serviços terceiros ou burocracia de aprovação | — Pending |
 | Gemini 2.5 Flash para geração de roteiros | Custo reduzido, latência baixa e alta criatividade com aderência à estrutura (gancho 3s + desenvolvimento + CTA) | — Pending |
 | Modo supervisionado via Telegram no início | Permite validar a qualidade dos vídeos e ganchos gerados antes de liberar publicação 100% autônoma | — Pending |
-| Interface modular para síntese de Voz e Avatar | Facilita uso de mock/APIs em nuvem durante o desenvolvimento inicial e suporte a XTTS/SadTalker locais na VPS | — Pending |
+| Interface modular para síntese de Voz e Avatar | Facilita uso de mock/APIs em nuvem durante o desenvolvimento inicial e suporte a Edge-TTS/XTTS locais | — Pending |
 | Publicação direta via APIs oficiais | Reduz custo de intermediários (Ayrshare/Buffer) e previne pontos únicos de falha externos | — Pending |
 | Pipeline primeiro (CLI/Telegram), Painel web em seguida | Valida o núcleo de valor do negócio e o pipeline funcional antes do esforço de interface frontend | — Pending |
+| Escopo Discovery-to-Studio no v1.2 com parada antes de publicação/Telegram | Comprova todo o fluxo real sem expor contas sociais nem depender de tokens externos ou mocks silenciosos | — Pending |
+| Adiar F-08 (Migração 003), F-03, F-04 e F-05 para v1.3+ | Evita inflar o escopo do v1.2; `models.py` já possui zero drift contra `002` para execução serializada | — Pending |
 
 ## Evolution
 
@@ -100,5 +125,5 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-11-06 for Milestone v1.1 ZUNTO! Visual Engine*
+*Last updated: 2026-12-01 for Milestone v1.2 Real Autonomous Pipeline*
 

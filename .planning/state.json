@@ -1,68 +1,12 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": "v1.1 — ZUNTO! Visual Engine",
-  "phases": [
-    {
-      "number": "8",
-      "name": "Auditoria, Contratos e Diagnóstico de Causa Raiz",
-      "status": "complete"
-    },
-    {
-      "number": "9",
-      "name": "Roteirista Editorial Gemini, Rastreabilidade e Branding ZUNTO!",
-      "status": "complete"
-    },
-    {
-      "number": "10",
-      "name": "Motor de Legendas ZUNTO! e Desacoplamento",
-      "status": "complete"
-    },
-    {
-      "number": "11",
-      "name": "Avatar Reaction e Composição Visual Orgânica",
-      "status": "complete"
-    },
-    {
-      "number": "12",
-      "name": "Refatoração do Video Composer FFmpeg e Integração",
-      "status": "complete"
-    },
-    {
-      "number": "13",
-      "name": "Validação Técnica Automatizada e Inspeção Audiovisual E2E",
-      "status": "complete"
-    },
-    {
-      "number": "13.1",
-      "name": "Word-by-Word Karaoke Captions (INSERTED)",
-      "status": "complete"
-    },
-    {
-      "number": "13.2",
-      "name": "Cinematic Backdrop and Subtitle Stage Composition (INSERTED)",
-      "status": "complete"
-    },
-    {
-      "number": "13.3",
-      "name": "Subtitle Vertical Realignment and Static Mascot Avatar (INSERTED)",
-      "status": "complete"
-    },
-    {
-      "number": "14",
-      "name": "Formalização da Coleta e Scraper (Retrospectiva)",
-      "status": "complete"
-    },
-    {
-      "number": "15",
-      "name": "Database Schema Integrity & PostgreSQL Migration Tests",
-      "status": "complete"
-    }
-  ],
+  "milestone": "v1.2",
+  "phases": [],
   "next": {
-    "command": "/gsd-new-milestone",
-    "label": "Start a new milestone",
-    "reason": "All phases complete — start a new milestone"
+    "command": "/gsd-discuss-phase",
+    "label": "Discuss the first phase",
+    "reason": "Project initialized — plan your first phase"
   },
-  "updated_at": "2026-11-22T21:49:00.000Z"
+  "updated_at": "2026-12-01T13:17:15.266Z"
 }
