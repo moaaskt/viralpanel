@@ -18,7 +18,7 @@ Requisitos ativos para comprovação e consolidação do pipeline real Discovery
 
 - [ ] **REAL-01**: Descoberta e download automáticos reais no TikTok (`TikTokDiscoveryScraper(use_fallback=False)` + `MediaDownloader`), aderentes a `config/scoring.yaml`, sem uso de vídeos manuais substitutos e com fallback default residual em `tiktok.py` alinhado a `DiscoverySettings`.
 - [ ] **REAL-02**: Transcrição real de fala em português via `WhisperTranscriber` (`faster-whisper`) sobre áudio extraído do TikTok, aplicando o portão mínimo de fala e limpeza atômica de mídia órfã em `InsufficientSpeechError`.
-- [ ] **REAL-03**: Roteirização real via `GeminiScriptWriter` / `GroqScriptWriter` com alinhamento integral à identidade editorial ZUNTO! (curiosidades, ciência, tecnologia, descobertas e mistérios) em `PERSONA` e `PROMPT_TEMPLATE` (`src/viralpanel/scripting/gemini.py`) e `MetadataGenerator.DEFAULT_HASHTAGS` (`src/viralpanel/publishing/metadata.py`).
+- [x] **REAL-03**: Roteirização real via `GeminiScriptWriter` / `GroqScriptWriter` com alinhamento integral à identidade editorial ZUNTO! (curiosidades, ciência, tecnologia, descobertas e mistérios) em `PERSONA` e `PROMPT_TEMPLATE` (`src/viralpanel/scripting/gemini.py`) e `MetadataGenerator.DEFAULT_HASHTAGS` (`src/viralpanel/publishing/metadata.py`).
 - [x] **REAL-04**: Síntese real de voz neural via `EdgeTTSVoiceSynthesizer` (com sidecar `WordBoundary`) protegida por trava fail-closed em `FallbackVoiceSynthesizer` que proíbe instanciação de `MockVoiceSynthesizer` quando `PIPELINE_MOCK_MODE=false`.
 
 ### Fronteiras de Segurança & Controle (GUARD)
@@ -69,7 +69,7 @@ Itens adiados deliberadamente do `v1.2` e registrados para avaliação em milest
 |-------------|-------|--------|
 | INFRA-01 | Phase 16 | Complete |
 | INFRA-02 | Phase 16 | Complete |
-| REAL-03 | Phase 17 | Pending |
+| REAL-03 | Phase 17 | Complete |
 | REAL-04 | Phase 17 | Complete |
 | GUARD-01 | Phase 17 | Complete |
 | GUARD-02 | Phase 17 | Complete |

@@ -70,5 +70,5 @@
 | Phase | Milestone | Plans Complete | Status | Completed |
 |---|---|---|---|---|
 | 16. Infraestrutura PostgreSQL 16, Redis e Schema | v1.2 | 1/1 | Complete    | 2026-12-02 |
-| 17. Hardening Fail-Closed, Parada e Editorial ZUNTO! | v1.2 | 1/2 | In Progress | — |
+| 17. Hardening Fail-Closed, Parada e Editorial ZUNTO! | v1.2 | 2/2 | In Progress | — |
 | 18. Execução Real Discovery-to-Studio e Validação | v1.2 | 0/0 | Not started | — |
