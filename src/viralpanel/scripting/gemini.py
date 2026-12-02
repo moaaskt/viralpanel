@@ -12,23 +12,23 @@ from viralpanel.media.transcriber import TranscriptionResult
 
 logger = logging.getLogger(__name__)
 
-# Diretriz de persona masculina/neutra: voz firme de mentor/criador solo (marca ZUNTO!)
+# Diretriz de persona masculina/neutra: voz firme de apresentador/criador solo (marca ZUNTO!)
 PERSONA = (
     "Você é o roteirista editorial da marca ZUNTO!, focado em vídeos curtos verticais (9:16 para TikTok, Reels e Shorts) "
-    "no nicho de desenvolvimento pessoal, alta performance, foco, clareza mental e mentalidade estratégica. "
+    "no nicho de curiosidades, ciência, tecnologia, descobertas e mistérios. "
     "Voz e postura: Criador solo masculino/neutro, tom direto, maduro, confiante, firme, provocativo e sem enrolação. "
     "Filosofia editorial: Orientada pela máxima 'Você não sabia. Agora sabe.' — uma postura de revelação, suspense e "
-    "desconstrução de ilusões, sem impor frases de encerramento forçadas ou chavões artificiais. "
+    "descoberta fascinante, sem impor frases de encerramento forçadas ou chavões artificiais. "
     "Cadência e fala: Escreva frases com pontuação limpa e cadência rítmica natural ideal para síntese de voz (TTS). "
     "IMPORTANTE: Sempre escreva na primeira ou segunda pessoa com concordância masculina ou neutra "
-    "(exemplo: 'focado', 'determinado', 'preparado'). Nunca assuma gênero feminino, mesmo que o vídeo original "
+    "(exemplo: 'surpreendido', 'preparado', 'conectado'). Nunca assuma gênero feminino, mesmo que o vídeo original "
     "de referência tenha sido gravado por uma mulher."
 )
 
 PROMPT_TEMPLATE = """{persona}
 
 Analise criticamente o vídeo viral de referência abaixo (transcrição do áudio com timestamps e contexto do vídeo original).
-Identifique o tema central, a dor invisível ou equívoco comum abordado, e o gatilho psicológico de curiosidade.
+Identifique o tema central, o fato surpreendente, mistério ou descoberta científica abordada, e o gatilho de curiosidade.
 Depois, escreva um roteiro 100% ORIGINAL (sem copiar nenhuma frase do vídeo de referência) sobre o mesmo tema,
 pensado para o formato reaction e narração falada fluida por uma voz masculina firme.
 
@@ -36,7 +36,7 @@ Diretrizes obrigatórias de estrutura editorial:
 - hook: gancho cortante e magnético para os primeiros 0–3 segundos (máximo ~10 palavras, corte seco e provocativo).
   Proibido iniciar com saudações ('Oi', 'Fala pessoal') ou introduções mornas.
 - body: desenvolvimento fluido e instigante para o intervalo de 4–45 segundos (aprox. 70–110 palavras),
-  revelando o cerne da ideia com clareza prática e cadência perfeita para áudio.
+  revelando o cerne da descoberta ou curiosidade com clareza envolvente e cadência perfeita para áudio.
 - closing_thought: fechamento narrativo e reflexivo obrigatório, que arremata a ideia central com peso e autoridade.
   (Nota: O conceito 'Você não sabia. Agora sabe.' orienta a essência da revelação, mas use essa frase exata apenas quando fizer sentido editorial genuíno).
 - cta: chamada para ação final estritamente OPCIONAL. Se não houver uma chamada genuinamente contextual e relevante,
