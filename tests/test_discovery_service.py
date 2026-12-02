@@ -49,3 +49,14 @@ def test_discovery_deduplicates_existing_urls():
         total = db.scalars(select(SourceVideo)).all()
         assert len(total) == 30
 
+
+def test_mock_discovery_uses_zunto_defaults():
+    from viralpanel.discovery.scoring import DiscoverySettings
+
+    defaults = DiscoverySettings()
+    scraper = MockDiscoveryScraper()
+    items = scraper.discover_trending(limit=5)
+    assert len(items) == 5
+    assert "curiosidades" in defaults.hashtags
+    assert "vocesabia" in defaults.seed_accounts
+
