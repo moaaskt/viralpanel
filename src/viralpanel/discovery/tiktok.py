@@ -53,7 +53,10 @@ class MockDiscoveryScraper(BaseScraper):
         seed_accounts: list[str] | None = None,
         search_queries: list[str] | None = None,
     ) -> list[ScrapedVideoMetadata]:
-        tags = hashtags or ["desenvolvimentopessoal", "motivacao", "disciplina"]
+        from viralpanel.discovery.scoring import DiscoverySettings
+
+        defaults = DiscoverySettings()
+        tags = hashtags or list(defaults.hashtags)
         items: list[ScrapedVideoMetadata] = []
         for idx in range(1, limit + 1):
             hours_ago = (idx * 2) % 48 + 1
@@ -385,15 +388,12 @@ class TikTokDiscoveryScraper(BaseScraper):
         seed_accounts: list[str] | None = None,
         search_queries: list[str] | None = None,
     ) -> list[ScrapedVideoMetadata]:
-        tags = hashtags or ["desenvolvimentopessoal", "motivacao", "disciplina"]
-        seeds = seed_accounts or [
-            "eslen.delanogare",
-            "reservatorio.de.dopamina",
-            "wendellcarvalho",
-            "flavioaugustodasilva",
-            "joeljota",
-        ]
-        queries = search_queries or ["desenvolvimento pessoal", "disciplina e foco"]
+        from viralpanel.discovery.scoring import DiscoverySettings
+
+        defaults = DiscoverySettings()
+        tags = hashtags or list(defaults.hashtags)
+        seeds = seed_accounts or list(defaults.seed_accounts)
+        queries = search_queries or list(defaults.search_queries)
 
         collected: dict[str, ScrapedVideoMetadata] = {}
 

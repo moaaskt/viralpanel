@@ -12,16 +12,16 @@ class PostMetadata(BaseModel):
 
 class MetadataGenerator:
     DEFAULT_HASHTAGS = [
-        "desenvolvimentopessoal",
-        "motivacao",
-        "disciplina",
-        "mentalidade",
-        "foco",
+        "curiosidades",
+        "ciencia",
+        "tecnologia",
+        "descobertas",
+        "misterios",
     ]
 
     PLATFORM_SPECIFIC_TAGS = {
         "tiktok": ["fyp", "paravoce", "viral"],
-        "instagram": ["reels", "reelsbrasil", "motivacaodiaria"],
+        "instagram": ["reels", "reelsbrasil", "curiosidadesbrasil"],
         "youtube": ["Shorts", "shortsbrasil"],
     }
 
@@ -46,7 +46,7 @@ class MetadataGenerator:
             hook_text = hook or (raw_text.split("\n")[0] if raw_text else "")
 
         # Clean title from hook or first line
-        title = hook_text.strip() or "Segredo para evoluir todos os dias"
+        title = hook_text.strip() or "Você não sabia. Agora sabe."
         if len(title) > 90:
             title = title[:87] + "..."
 
@@ -73,7 +73,7 @@ class MetadataGenerator:
             yt_title = f"{title} #Shorts"
             if len(yt_title) > 100:
                 yt_title = f"{title[:90]} #Shorts"
-            description = f"{raw_text}\n\nInscreva-se no canal para vídeos diários!\n\n{hash_str}"
+            description = f"{raw_text}\n\nInscreva-se no canal para novas descobertas diárias!\n\n{hash_str}"
             caption = f"{yt_title}\n\n{description}"
             return PostMetadata(
                 platform="youtube",
@@ -85,7 +85,7 @@ class MetadataGenerator:
 
         elif plat == "instagram":
             # Instagram Reels caption
-            caption = f"{title}\n\n{raw_text}\n\nSiga para mais insights diários.\n\n{hash_str}"
+            caption = f"{title}\n\n{raw_text}\n\nSiga para mais curiosidades e descobertas.\n\n{hash_str}"
             if len(caption) > 2200:
                 caption = caption[:2197] + "..."
             return PostMetadata(
