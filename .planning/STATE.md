@@ -3,17 +3,18 @@ gsd_state_version: "1.0"
 milestone: v1.2
 milestone_name: Real Autonomous Pipeline
 current_phase: 16
-current_phase_name: Não iniciada — aguardando planejamento
-status: Roadmap defined (pending review)
-stopped_at: Milestone v1.1 complete — archived to .planning/milestones/v1.1-ROADMAP.md
-last_updated: "2026-12-01T13:18:19.818Z"
+current_phase_name: Infraestrutura PostgreSQL 16, Redis e Integridade do Schema
+status: verifying
+stopped_at: Completed 16-01-PLAN.md
+last_updated: "2026-12-01T23:11:59.845Z"
 last_activity: 2026-12-01
-state_head: f4815a6789077b40c0607916e0e6d268a2a557c9
+last_activity_desc: Phase 16 execution started
+state_head: d3c478aff1ecfb72384fe9be3a17922412ac7405
 progress:
   total_phases: 3
   completed_phases: 0
-  total_plans: 0
-  completed_plans: 0
+  total_plans: 1
+  completed_plans: 1
   percent: 0
 ---
 
@@ -24,14 +25,14 @@ progress:
 See: [.planning/PROJECT.md](file:///.planning/PROJECT.md) (updated 2026-12-01)
 
 **Core value:** Automatizar 100% do ciclo de descoberta, produção e publicação de vídeos curtos de alta qualidade, comprovando na v1.2 a execução real Discovery-to-Studio sem mocks silenciosos.  
-**Current focus:** Milestone v1.2 — Real Autonomous Pipeline (Roadmap definido; aguardando revisão para planejamento da Phase 16)
+**Current focus:** Phase 16 — Infraestrutura PostgreSQL 16, Redis e Integridade do Schema
 
 ## Current Position
 
-Phase: 16 (Não iniciada — aguardando planejamento)
-Plan: —
-Status: Roadmap defined (pending review)
-Last activity: 2026-12-01
+Phase: 16 (Infraestrutura PostgreSQL 16, Redis e Integridade do Schema) — EXECUTING
+Plan: 1 of 1
+Status: Phase complete — ready for verification
+Last activity: 2026-12-01 — Phase 16 execution started
 
 ## Performance Metrics
 
@@ -57,6 +58,7 @@ Last activity: 2026-12-01
 | Phase 13.3 P01 | 6min | 5 tasks | 5 files |
 | Phase 14 P01 | 5min | 3 tasks | 3 files |
 | Phase 15 P01 | 6min | 4 tasks | 4 files |
+| Phase 16 P01 | 16min | 3 tasks | 0 files |
 
 ## Accumulated Context
 
@@ -104,6 +106,8 @@ Last activity: 2026-12-01
 - [v1.2]: Alinhamento editorial integral ZUNTO! (curiosidades, ciência, tecnologia, descobertas e mistérios) em gemini.py, metadata.py e fallbacks residuais de tiktok.py
 - [v1.2]: Itens adiados para v1.3+: F-08 (Migração 003 / Asset.status), F-03 (success/completed), F-04 (FOR UPDATE SKIP LOCKED), F-05 (retry recovery) e publicação social oficial
 - [v1.2 / Phase 17]: Testes obrigatórios comprovando caminhos de falha (ausência de credenciais, falha do Edge-TTS, bloqueio de mocks em modo real) e parada após o Studio sem invocar Telegram ou PublishingService
+- [Phase 16]: Manter src/, tests/, alembic/ e docker-compose.yml 100% imutáveis na Phase 16, validando binds loopback 127.0.0.1 e mantendo F-08 (Migration 003) adiada para v1.3+
+- [Phase 16]: Provisionar viralpanel_test de forma idempotente no contêiner postgres:16-alpine do Compose para rodar test_postgres_real_migration_and_strict_zero_drift com 0 skips sem expor TEST_DATABASE_URL no shell pai
 
 ### Roadmap Evolution
 
@@ -130,6 +134,6 @@ Last activity: 2026-12-01
 
 ## Session
 
-**Last session:** 2026-11-22T21:49:00Z
-**Stopped at:** Milestone v1.1 complete — archived to .planning/milestones/v1.1-ROADMAP.md
+**Last session:** 2026-12-01T23:11:59.811Z
+**Stopped at:** Completed 16-01-PLAN.md
 **Resume file:** None

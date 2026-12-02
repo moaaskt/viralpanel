@@ -11,8 +11,8 @@ Requisitos ativos para comprovação e consolidação do pipeline real Discovery
 
 ### Infraestrutura & Schema (INFRA)
 
-- [ ] **INFRA-01**: PostgreSQL 16 e Redis operacionais localmente via Docker Compose (`docker-compose.yml`), com migrações Alembic aplicadas até `002 (head)` e zero schema drift verificado via `compare_metadata()` contra `Base.metadata`.
-- [ ] **INFRA-02**: Orquestrador do pipeline operando contra sessão real PostgreSQL 16 e lock distribuído real Redis (`IdempotencyManager`), sem substituição por `sqlite://` ou `fakeredis`.
+- [x] **INFRA-01**: PostgreSQL 16 e Redis operacionais localmente via Docker Compose (`docker-compose.yml`), com migrações Alembic aplicadas até `002 (head)` e zero schema drift verificado via `compare_metadata()` contra `Base.metadata`.
+- [x] **INFRA-02**: Orquestrador do pipeline operando contra sessão real PostgreSQL 16 e lock distribuído real Redis (`IdempotencyManager`), sem substituição por `sqlite://` ou `fakeredis`.
 
 ### Integrações Reais & Alinhamento Editorial ZUNTO! (REAL)
 
@@ -67,8 +67,8 @@ Itens adiados deliberadamente do `v1.2` e registrados para avaliação em milest
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| INFRA-01 | Phase 16 | Pending |
-| INFRA-02 | Phase 16 | Pending |
+| INFRA-01 | Phase 16 | Complete |
+| INFRA-02 | Phase 16 | Complete |
 | REAL-03 | Phase 17 | Pending |
 | REAL-04 | Phase 17 | Pending |
 | GUARD-01 | Phase 17 | Pending |
