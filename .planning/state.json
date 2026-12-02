@@ -11,7 +11,7 @@
     {
       "number": "17",
       "name": "Hardening Fail-Closed, Parada e Editorial ZUNTO!",
-      "status": "in_progress"
+      "status": "complete"
     },
     {
       "number": "18",
@@ -21,8 +21,8 @@
   ],
   "next": {
     "command": "/gsd-progress --next",
-    "label": "Advance to the next step",
-    "reason": "Phase 2 of 3 · 33% · executing"
+    "label": "Advance to the next step (plan phase 18)",
+    "reason": "Phase 3 of 3 — needs a plan"
   },
-  "updated_at": "2026-12-02T05:47:55.872Z"
+  "updated_at": "2026-12-02T19:10:19.061Z"
 }
