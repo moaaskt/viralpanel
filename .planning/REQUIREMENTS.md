@@ -16,8 +16,8 @@ Requisitos ativos para comprovação e consolidação do pipeline real Discovery
 
 ### Integrações Reais & Alinhamento Editorial ZUNTO! (REAL)
 
-- [ ] **REAL-01**: Descoberta e download automáticos reais no TikTok (`TikTokDiscoveryScraper(use_fallback=False)` + `MediaDownloader`), aderentes a `config/scoring.yaml`, sem uso de vídeos manuais substitutos e com fallback default residual em `tiktok.py` alinhado a `DiscoverySettings`.
-- [ ] **REAL-02**: Transcrição real de fala em português via `WhisperTranscriber` (`faster-whisper`) sobre áudio extraído do TikTok, aplicando o portão mínimo de fala e limpeza atômica de mídia órfã em `InsufficientSpeechError`.
+- [x] **REAL-01**: Descoberta e download automáticos reais no TikTok (`TikTokDiscoveryScraper(use_fallback=False)` + `MediaDownloader`), aderentes a `config/scoring.yaml`, sem uso de vídeos manuais substitutos e com fallback default residual em `tiktok.py` alinhado a `DiscoverySettings`.
+- [x] **REAL-02**: Transcrição real de fala em português via `WhisperTranscriber` (`faster-whisper`) sobre áudio extraído do TikTok, aplicando o portão mínimo de fala e limpeza atômica de mídia órfã em `InsufficientSpeechError`.
 - [x] **REAL-03**: Roteirização real via `GeminiScriptWriter` / `GroqScriptWriter` com alinhamento integral à identidade editorial ZUNTO! (curiosidades, ciência, tecnologia, descobertas e mistérios) em `PERSONA` e `PROMPT_TEMPLATE` (`src/viralpanel/scripting/gemini.py`) e `MetadataGenerator.DEFAULT_HASHTAGS` (`src/viralpanel/publishing/metadata.py`).
 - [x] **REAL-04**: Síntese real de voz neural via `EdgeTTSVoiceSynthesizer` (com sidecar `WordBoundary`) protegida por trava fail-closed em `FallbackVoiceSynthesizer` que proíbe instanciação de `MockVoiceSynthesizer` quando `PIPELINE_MOCK_MODE=false`.
 
@@ -28,8 +28,8 @@ Requisitos ativos para comprovação e consolidação do pipeline real Discovery
 
 ### Execução E2E Real & Validação (E2E)
 
-- [ ] **E2E-01**: Execução ponta a ponta real completa Discovery-to-Studio persistida no PostgreSQL 16 com `PIPELINE_MOCK_MODE=false`, preservando estritamente os contratos existentes: `PipelineRun`, `SourceVideo` descoberto automaticamente (`score > 0.0`), `Script` (com `metadata_json`), os `2` registros `Asset` de entrada criados por `ScriptingService.process()` (`source_video`, `source_audio`), os `3` registros `Asset` principais do contrato da Phase 08 criados por `StudioService.produce()` (`audio`, `avatar`, `final_video`), e `0` registros em `publications`.
-- [ ] **E2E-02**: Validação técnica automatizada (`MediaQualityValidator.validate_rendered_video() == True`) e inspeção visual humana aprovando o arquivo real `final_reaction_9x16.mp4` produzido.
+- [x] **E2E-01**: Execução ponta a ponta real completa Discovery-to-Studio persistida no PostgreSQL 16 com `PIPELINE_MOCK_MODE=false`, preservando estritamente os contratos existentes: `PipelineRun`, `SourceVideo` descoberto automaticamente (`score > 0.0`), `Script` (com `metadata_json`), os `2` registros `Asset` de entrada criados por `ScriptingService.process()` (`source_video`, `source_audio`), os `3` registros `Asset` principais do contrato da Phase 08 criados por `StudioService.produce()` (`audio`, `avatar`, `final_video`), e `0` registros em `publications`.
+- [x] **E2E-02**: Validação técnica automatizada (`MediaQualityValidator.validate_rendered_video() == True`) e inspeção visual humana aprovando o arquivo real `final_reaction_9x16.mp4` produzido.
 
 ---
 
@@ -73,10 +73,10 @@ Itens adiados deliberadamente do `v1.2` e registrados para avaliação em milest
 | REAL-04 | Phase 17 | Complete |
 | GUARD-01 | Phase 17 | Complete |
 | GUARD-02 | Phase 17 | Complete |
-| REAL-01 | Phase 18 | Pending |
-| REAL-02 | Phase 18 | Pending |
-| E2E-01 | Phase 18 | Pending |
-| E2E-02 | Phase 18 | Pending |
+| REAL-01 | Phase 18 | Complete |
+| REAL-02 | Phase 18 | Complete |
+| E2E-01 | Phase 18 | Complete |
+| E2E-02 | Phase 18 | Complete |
 
 **Coverage:**
 - v1.2 requirements: 10 total

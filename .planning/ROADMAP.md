@@ -16,7 +16,7 @@
 
 - [x] **Phase 16: Infraestrutura PostgreSQL 16, Redis e Integridade do Schema** — Provisionamento operacional dos serviços reais, aplicação de migrações até `002 (head)`, validação de zero drift e conectividade real com PostgreSQL e Redis. (completed 2026-12-02)
 - [x] **Phase 17: Hardening Fail-Closed, Parada Controlada e Alinhamento Editorial ZUNTO!** — Eliminação de fallbacks silenciosos (`MockVoiceSynthesizer`, `MockPublisher`, `MockTelegramClient`), criação do modo de parada controlada após o `StudioService`, alinhamento editorial ZUNTO! (`gemini.py`, `metadata.py`, `tiktok.py`) e cobertura de testes unitários/contrato. (completed 2026-12-02)
-- [ ] **Phase 18: Execução Real Discovery-to-Studio e Validação Audiovisual** — Validação real de coleta/download TikTok, Whisper, Gemini/Groq e Edge-TTS, execução E2E real completa até o Studio com persistência no PostgreSQL (`2` assets do Scripting + `3` assets do Studio, `0` publicações) e aprovação técnica/humana do vídeo final.
+- [x] **Phase 18: Execução Real Discovery-to-Studio e Validação Audiovisual** — Validação real de coleta/download TikTok, Whisper, Gemini/Groq e Edge-TTS, execução E2E real completa até o Studio com persistência no PostgreSQL (`2` assets do Scripting + `3` assets do Studio, `0` publicações) e aprovação técnica/humana do vídeo final. (completed 2026-12-02)
 
 ---
 
@@ -71,4 +71,4 @@
 |---|---|---|---|---|
 | 16. Infraestrutura PostgreSQL 16, Redis e Schema | v1.2 | 1/1 | Complete    | 2026-12-02 |
 | 17. Hardening Fail-Closed, Parada e Editorial ZUNTO! | v1.2 | 2/2 | Complete    | 2026-12-02 |
-| 18. Execução Real Discovery-to-Studio e Validação | v1.2 | 0/0 | Not started | — |
+| 18. Execução Real Discovery-to-Studio e Validação | v1.2 | 2/2 | Complete    | 2026-12-02 |
