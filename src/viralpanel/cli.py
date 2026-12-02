@@ -65,6 +65,18 @@ def _cmd_validate_e2e(args: argparse.Namespace) -> int:
     return 0 if all_passed else 1
 
 
+def _cmd_run_pipeline(args: argparse.Namespace) -> int:
+    from viralpanel.tasks import trigger_daily_pipeline
+
+    kwargs: dict = {"stop_after": args.stop_after}
+    if getattr(args, "run_date", None):
+        kwargs["run_date"] = args.run_date
+
+    result = trigger_daily_pipeline(**kwargs)
+    print(f"Pipeline execution finished: {result}")
+    return 0 if result.get("status") in ("success", "skipped") else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="viralpanel", description="ViralPanel CLI")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -107,6 +119,23 @@ def build_parser() -> argparse.ArgumentParser:
         help="Número de execuções controladas para medição de dispersão (default: 3).",
     )
     calib_parser.set_defaults(func=_cmd_calibrate_audio)
+
+    run_parser = subparsers.add_parser(
+        "run-pipeline",
+        help="Executa o pipeline diário diretamente no processo local (com suporte a parada controlada).",
+    )
+    run_parser.add_argument(
+        "--stop-after",
+        choices=["production"],
+        default=None,
+        help="Estágio em que o pipeline deve encerrar de forma controlada (ex.: 'production').",
+    )
+    run_parser.add_argument(
+        "--run-date",
+        default=None,
+        help="Data/chave de execução opcional (formato YYYY-MM-DD ou identificador de run).",
+    )
+    run_parser.set_defaults(func=_cmd_run_pipeline)
 
     return parser
 
