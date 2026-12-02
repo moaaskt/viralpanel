@@ -23,7 +23,7 @@ Automatizar 100% do ciclo de descoberta, produção e publicação de vídeos cu
 
 - **v1.0 MVP**: Shipped (2026-11-05) — Pipeline autônomo ponta a ponta validado em modo unitário/mock.
 - **v1.1 ZUNTO! Visual Engine**: Shipped (2026-11-20) — Motor de legendas karaokê desacoplado, avatar circular reaction, composition stage 9:16 com backdrop cinematográfico, roteirista Gemini e zero schema drift em PostgreSQL 16 (`POSTGRES-16-CI-EXECUTION` validada no GitHub Actions).
-- **v1.2 Real Autonomous Pipeline**: In Planning (started 2026-12-01) — Consolidação operacional, proteções fail-closed, alinhamento editorial ZUNTO! e primeira execução E2E real Discovery-to-Studio sem publicação social.
+- **v1.2 Real Autonomous Pipeline**: In Progress (started 2026-12-01, Phase 16 complete) — Consolidação operacional, proteções fail-closed, alinhamento editorial ZUNTO! e primeira execução E2E real Discovery-to-Studio sem publicação social.
 
 ## Business Context
 
@@ -57,11 +57,11 @@ Automatizar 100% do ciclo de descoberta, produção e publicação de vídeos cu
 - [x] RF19: Módulo MediaQualityValidator para validação de integridade audiovisual automatizada combinada com inspeção humana *(v1.1)*
 - [x] RF20: Deduplicação e normalização canônica de URLs do TikTok com limpeza atômica em retries de download *(v1.1)*
 - [x] RF21: Migração incremental 002 (metadata_json), injeção dinâmica de conexão no Alembic e zero schema drift em PostgreSQL 16 *(v1.1)*
+- [x] **INFRA-01**: PostgreSQL 16 e Redis operacionais via Docker Compose (`127.0.0.1`) com migração Alembic até `002 (head)` e zero schema drift *(v1.2 — Phase 16)*
+- [x] **INFRA-02**: Orquestrador validado contra PostgreSQL 16 e Redis reais sem `sqlite://` ou `fakeredis` *(v1.2 — Phase 16)*
 
 ### Active
 
-- [ ] **INFRA-01**: PostgreSQL 16 e Redis operacionais via Docker Compose com migração Alembic até `002 (head)` e zero schema drift
-- [ ] **INFRA-02**: Orquestrador configurado para operar contra PostgreSQL 16 e Redis reais sem `sqlite://` ou `fakeredis`
 - [ ] **REAL-01**: Descoberta e download automáticos reais no TikTok (`TikTokDiscoveryScraper(use_fallback=False)` + `MediaDownloader`) aderentes a `config/scoring.yaml`
 - [ ] **REAL-02**: Transcrição real via `WhisperTranscriber` com portão de fala mínima e limpeza atômica de mídia órfã
 - [ ] **REAL-03**: Roteirização real via `GeminiScriptWriter`/`GroqScriptWriter` com alinhamento editorial completo ZUNTO! (`PERSONA`, `PROMPT_TEMPLATE`, `MetadataGenerator.DEFAULT_HASHTAGS` e fallbacks de `TikTokDiscoveryScraper`)
@@ -106,6 +106,7 @@ Automatizar 100% do ciclo de descoberta, produção e publicação de vídeos cu
 | Pipeline primeiro (CLI/Telegram), Painel web em seguida | Valida o núcleo de valor do negócio e o pipeline funcional antes do esforço de interface frontend | — Pending |
 | Escopo Discovery-to-Studio no v1.2 com parada antes de publicação/Telegram | Comprova todo o fluxo real sem expor contas sociais nem depender de tokens externos ou mocks silenciosos | — Pending |
 | Adiar F-08 (Migração 003), F-03, F-04 e F-05 para v1.3+ | Evita inflar o escopo do v1.2; `models.py` já possui zero drift contra `002` para execução serializada | — Pending |
+| Binds Docker Compose restritos a `127.0.0.1` e banco `viralpanel_test` isolado no Compose | Impede exposição externa de PostgreSQL/Redis sob regras públicas do `com.docker.backend.exe` e isola testes destrutivos do banco runtime `viralpanel` | ✓ Good (Phase 16) |
 
 ## Evolution
 
@@ -125,5 +126,5 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-01 for Milestone v1.2 Real Autonomous Pipeline*
+*Last updated: 2026-12-02 after Phase 16*
 

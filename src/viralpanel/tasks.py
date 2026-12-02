@@ -28,25 +28,33 @@ from viralpanel.telegram.service import SupervisionService
 
 def build_default_services(
     mock: bool | None = None,
-) -> tuple[DiscoveryService, ScriptingService, StudioService, SupervisionService, PublishingService]:
-    settings = get_settings()
-    mock = settings.pipeline_mock_mode if mock is None else mock
-    if mock or not settings.telegram_bot_token:
-        tg_client = MockTelegramClient()
-    else:
-        tg_client = TelegramClient(
-            bot_token=settings.telegram_bot_token,
-            default_chat_id=settings.telegram_chat_id,
-        )
-    supervision = SupervisionService(
-        client=tg_client,
-        supervised_mode=settings.telegram_supervised_mode,
-    )
+    stop_after: str | None = None,
+) -> tuple[
+    DiscoveryService,
+    ScriptingService,
+    StudioService,
+    SupervisionService | None,
+    PublishingService | None,
+]:
+    if stop_after is not None and stop_after != "production":
+        raise ValueError(f"Unsupported stop_after stage: {stop_after}")
 
-    if mock:
+    settings = get_settings()
+    effective_mock = settings.pipeline_mock_mode if mock is None else mock
+
+    if effective_mock:
+        discovery = DiscoveryService(scraper=MockDiscoveryScraper())
+        scripting = ScriptingService(MockMediaDownloader(), MockTranscriber(), MockGeminiScriptWriter())
         studio = StudioService(
             voice_synthesizer=MockVoiceSynthesizer(),
             avatar_animator=MockAvatarAnimator(),
+        )
+        if stop_after == "production":
+            return (discovery, scripting, studio, None, None)
+
+        supervision = SupervisionService(
+            client=MockTelegramClient(),
+            supervised_mode=settings.telegram_supervised_mode,
         )
         publishing = PublishingService(
             publishers={
@@ -57,25 +65,41 @@ def build_default_services(
             notifier=supervision.notifier,
         )
         return (
-            DiscoveryService(scraper=MockDiscoveryScraper()),
-            ScriptingService(MockMediaDownloader(), MockTranscriber(), MockGeminiScriptWriter()),
+            discovery,
+            scripting,
             studio,
             supervision,
             publishing,
         )
 
+    discovery = DiscoveryService(scraper=TikTokDiscoveryScraper(use_fallback=False))
+    scripting = ScriptingService(
+        MediaDownloader(),
+        WhisperTranscriber(model_size=settings.whisper_model),
+        FallbackScriptWriter(),
+    )
     studio = StudioService(
         voice_synthesizer=FallbackVoiceSynthesizer(),
         avatar_animator=AudioReactiveAvatarAnimator(),
     )
+    if stop_after == "production":
+        return (discovery, scripting, studio, None, None)
+
+    if not settings.telegram_bot_token:
+        raise ValueError("TELEGRAM_BOT_TOKEN is required when PIPELINE_MOCK_MODE=false")
+
+    tg_client = TelegramClient(
+        bot_token=settings.telegram_bot_token,
+        default_chat_id=settings.telegram_chat_id,
+    )
+    supervision = SupervisionService(
+        client=tg_client,
+        supervised_mode=settings.telegram_supervised_mode,
+    )
     publishing = PublishingService(notifier=supervision.notifier)
     return (
-        DiscoveryService(scraper=TikTokDiscoveryScraper(use_fallback=False)),
-        ScriptingService(
-            MediaDownloader(),
-            WhisperTranscriber(model_size=settings.whisper_model),
-            FallbackScriptWriter(),
-        ),
+        discovery,
+        scripting,
         studio,
         supervision,
         publishing,
@@ -90,8 +114,14 @@ def _run_pipeline(
     studio_service: StudioService | None,
     supervision_service: SupervisionService | None,
     publishing_service: PublishingService | None,
+    stop_after: str | None = None,
 ) -> dict:
+    if stop_after is not None and stop_after != "production":
+        raise ValueError(f"Unsupported stop_after stage: {stop_after}")
+
     summary: dict = dict(run.run_metadata or {})
+    if stop_after is not None:
+        summary["stop_after"] = stop_after
 
     if supervision_service:
         supervision_service.notifier.notify_pipeline_started(run.id, summary.get("run_date", ""))
@@ -183,7 +213,7 @@ def _run_pipeline(
             {"final_asset_id": final_asset.id, "duration": final_asset.duration_seconds},
         )
 
-    if supervision_service is None:
+    if stop_after == "production" or supervision_service is None:
         return summary
 
     run.stage = "supervision"
@@ -237,7 +267,11 @@ def trigger_daily_pipeline(
     studio_service: StudioService | None = None,
     supervision_service: SupervisionService | None = None,
     publishing_service: PublishingService | None = None,
+    stop_after: str | None = None,
 ):
+    if stop_after is not None and stop_after != "production":
+        raise ValueError(f"Unsupported stop_after stage: {stop_after}")
+
     run_date = run_date or date.today().isoformat()
     locker = locker or IdempotencyManager()
     key = f"daily:{run_date}"
@@ -251,16 +285,23 @@ def trigger_daily_pipeline(
             default_studio,
             default_supervision,
             default_publishing,
-        ) = build_default_services()
+        ) = build_default_services(stop_after=stop_after)
         scripting_service = scripting_service or default_scripting
         studio_service = studio_service or default_studio
         supervision_service = supervision_service or default_supervision
         publishing_service = publishing_service or default_publishing
 
+    if stop_after == "production":
+        supervision_service = None
+        publishing_service = None
+
     factory = session_factory or SessionLocal
     start = time.monotonic()
     with factory() as db:
-        run = PipelineRun(stage="init", status="running", run_metadata={"run_date": run_date})
+        init_meta = {"run_date": run_date}
+        if stop_after is not None:
+            init_meta["stop_after"] = stop_after
+        run = PipelineRun(stage="init", status="running", run_metadata=init_meta)
         db.add(run)
         db.commit()
         try:
@@ -272,6 +313,7 @@ def trigger_daily_pipeline(
                 studio_service,
                 supervision_service,
                 publishing_service,
+                stop_after=stop_after,
             )
             run.status = "success"
         except Exception as exc:

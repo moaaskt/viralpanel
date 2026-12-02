@@ -3,6 +3,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
+from viralpanel.config import get_settings
 from viralpanel.models import Asset, Publication, Script
 from viralpanel.publishing.auth import PlatformCredentials
 from viralpanel.publishing.base import BasePublisher, MockPublisher
@@ -24,25 +25,32 @@ class PublishingService:
     ):
         self.metadata_generator = metadata_generator or MetadataGenerator()
         self.notifier = notifier
-        self.publishers = publishers or self._build_default_publishers()
+        self.publishers = publishers if publishers is not None else self._build_default_publishers()
 
     def _build_default_publishers(self) -> dict[str, BasePublisher]:
+        settings = get_settings()
         creds = PlatformCredentials.from_settings()
         pubs: dict[str, BasePublisher] = {}
+
+        if settings.pipeline_mock_mode:
+            pubs["tiktok"] = TikTokPublisher() if creds.is_platform_configured("tiktok") else MockPublisher("tiktok")
+            pubs["instagram"] = (
+                InstagramPublisher() if creds.is_platform_configured("instagram") else MockPublisher("instagram")
+            )
+            pubs["youtube"] = (
+                YouTubePublisher() if creds.is_platform_configured("youtube") else MockPublisher("youtube")
+            )
+            return pubs
+
         if creds.is_platform_configured("tiktok"):
             pubs["tiktok"] = TikTokPublisher()
-        else:
-            pubs["tiktok"] = MockPublisher("tiktok")
-
         if creds.is_platform_configured("instagram"):
             pubs["instagram"] = InstagramPublisher()
-        else:
-            pubs["instagram"] = MockPublisher("instagram")
-
         if creds.is_platform_configured("youtube"):
             pubs["youtube"] = YouTubePublisher()
-        else:
-            pubs["youtube"] = MockPublisher("youtube")
+
+        if not pubs:
+            raise ValueError("At least one publishing platform must be configured when PIPELINE_MOCK_MODE=false")
 
         return pubs
 

@@ -320,5 +320,44 @@ def test_mock_and_xtts_synthesizers_gracefully_return_none_timestamps(tmp_path, 
     assert xtts.last_word_timestamps is None
 
 
+def test_fallback_voice_synthesizer_blocks_mock_when_mock_mode_false(tmp_path, monkeypatch):
+    """Com PIPELINE_MOCK_MODE=false, FallbackVoiceSynthesizer não inclui MockVoiceSynthesizer e propaga RuntimeError."""
+    from viralpanel.config import Settings
+
+    monkeypatch.setattr(
+        "viralpanel.studio.voice.get_settings",
+        lambda: Settings(pipeline_mock_mode=False, tts_provider="edge", _env_file=None),
+    )
+
+    class FailingCommunicate:
+        def __init__(self, text, voice, **kwargs):
+            pass
+
+        async def stream(self):
+            raise RuntimeError("Edge-TTS unreachable in production")
+            yield  # pragma: no cover
+
+    monkeypatch.setattr("edge_tts.Communicate", FailingCommunicate)
+
+    chain = FallbackVoiceSynthesizer()
+    assert not any(isinstance(s, MockVoiceSynthesizer) for s in chain.synthesizers)
+
+    with pytest.raises(RuntimeError, match="Todos os sintetizadores de voz falharam"):
+        chain.synthesize("Roteiro real sem fallback de mock", tmp_path / "fail_closed.wav")
+
+
+def test_fallback_voice_synthesizer_includes_mock_when_mock_mode_true(tmp_path, monkeypatch):
+    """Com PIPELINE_MOCK_MODE=true, FallbackVoiceSynthesizer mantém MockVoiceSynthesizer na cadeia padrão."""
+    from viralpanel.config import Settings
+
+    monkeypatch.setattr(
+        "viralpanel.studio.voice.get_settings",
+        lambda: Settings(pipeline_mock_mode=True, tts_provider="edge", _env_file=None),
+    )
+
+    chain = FallbackVoiceSynthesizer()
+    assert any(isinstance(s, MockVoiceSynthesizer) for s in chain.synthesizers)
+
+
 
 

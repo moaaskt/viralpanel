@@ -77,3 +77,49 @@ def test_publishing_service_persists_publications(tmp_path):
         assert "Instagram:" in msg
         assert "Youtube:" in msg
 
+
+def test_publishing_service_fail_closed_when_no_platform_configured(monkeypatch):
+    """Com PIPELINE_MOCK_MODE=false e nenhuma plataforma configurada, PublishingService levanta ValueError."""
+    import pytest
+    from viralpanel.config import Settings
+
+    settings_no_creds = Settings(
+        pipeline_mock_mode=False,
+        tiktok_access_token=None,
+        instagram_access_token=None,
+        instagram_account_id=None,
+        youtube_client_secret=None,
+        youtube_refresh_token=None,
+        _env_file=None,
+    )
+    monkeypatch.setattr("viralpanel.publishing.service.get_settings", lambda: settings_no_creds, raising=False)
+    monkeypatch.setattr("viralpanel.publishing.auth.get_settings", lambda: settings_no_creds)
+
+    with pytest.raises(ValueError, match="At least one publishing platform must be configured"):
+        PublishingService()
+
+
+def test_publishing_service_instantiates_only_configured_platforms_without_mocks(monkeypatch):
+    """Com PIPELINE_MOCK_MODE=false, instancia apenas plataformas configuradas sem MockPublisher."""
+    from viralpanel.config import Settings
+    from viralpanel.publishing.tiktok import TikTokPublisher
+
+    settings_partial = Settings(
+        pipeline_mock_mode=False,
+        tiktok_access_token="real-tiktok-token",
+        instagram_access_token=None,
+        instagram_account_id=None,
+        youtube_client_secret=None,
+        youtube_refresh_token=None,
+        _env_file=None,
+    )
+    monkeypatch.setattr("viralpanel.publishing.service.get_settings", lambda: settings_partial, raising=False)
+    monkeypatch.setattr("viralpanel.publishing.auth.get_settings", lambda: settings_partial)
+    monkeypatch.setattr("viralpanel.publishing.tiktok.get_settings", lambda: settings_partial)
+
+    service = PublishingService()
+    assert set(service.publishers.keys()) == {"tiktok"}
+    assert isinstance(service.publishers["tiktok"], TikTokPublisher)
+    assert not any(isinstance(pub, MockPublisher) for pub in service.publishers.values())
+
+

@@ -2,37 +2,37 @@
 gsd_state_version: "1.0"
 milestone: v1.2
 milestone_name: Real Autonomous Pipeline
-current_phase: 16
-current_phase_name: Infraestrutura PostgreSQL 16, Redis e Integridade do Schema
-status: verifying
-stopped_at: Completed 16-01-PLAN.md
-last_updated: "2026-12-01T23:11:59.845Z"
-last_activity: 2026-12-01
-last_activity_desc: Phase 16 execution started
-state_head: d3c478aff1ecfb72384fe9be3a17922412ac7405
+current_phase: 17
+current_phase_name: Hardening Fail-Closed, Parada Controlada e Alinhamento Editorial ZUNTO!
+status: executing
+stopped_at: Phase 17 context gathered
+last_updated: "2026-12-02T05:33:04.174Z"
+last_activity: 2026-12-02
+last_activity_desc: Phase 17 execution started
+state_head: f7166aaeaa87761dbcce8f6ec22e8aec66d17dd6
 progress:
   total_phases: 3
-  completed_phases: 0
-  total_plans: 1
+  completed_phases: 1
+  total_plans: 3
   completed_plans: 1
-  percent: 0
+  percent: 33
 ---
 
 # Project State
 
 ## Project Reference
 
-See: [.planning/PROJECT.md](file:///.planning/PROJECT.md) (updated 2026-12-01)
+See: [.planning/PROJECT.md](file:///.planning/PROJECT.md) (updated 2026-12-02)
 
 **Core value:** Automatizar 100% do ciclo de descoberta, produção e publicação de vídeos curtos de alta qualidade, comprovando na v1.2 a execução real Discovery-to-Studio sem mocks silenciosos.  
-**Current focus:** Phase 16 — Infraestrutura PostgreSQL 16, Redis e Integridade do Schema
+**Current focus:** Phase 17 — Hardening Fail-Closed, Parada Controlada e Alinhamento Editorial ZUNTO!
 
 ## Current Position
 
-Phase: 16 (Infraestrutura PostgreSQL 16, Redis e Integridade do Schema) — EXECUTING
-Plan: 1 of 1
-Status: Phase complete — ready for verification
-Last activity: 2026-12-01 — Phase 16 execution started
+Phase: 17 (Hardening Fail-Closed, Parada Controlada e Alinhamento Editorial ZUNTO!) — EXECUTING
+Plan: 1 of 2
+Status: Executing Phase 17
+Last activity: 2026-12-02 — Phase 17 execution started
 
 ## Performance Metrics
 
@@ -134,6 +134,6 @@ Last activity: 2026-12-01 — Phase 16 execution started
 
 ## Session
 
-**Last session:** 2026-12-01T23:11:59.811Z
-**Stopped at:** Completed 16-01-PLAN.md
-**Resume file:** None
+**Last session:** 2026-12-02T05:10:45.277Z
+**Stopped at:** Phase 17 context gathered
+**Resume file:** .planning/phases/17-hardening-fail-closed-parada-controlada-e-alinhamento-editor/17-CONTEXT.md

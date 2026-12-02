@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from viralpanel.config import get_settings
 from viralpanel.models import Asset, PipelineRun
 from viralpanel.telegram.approval import parse_approval_callback_data, send_approval_request
-from viralpanel.telegram.client import BaseTelegramClient, MockTelegramClient
+from viralpanel.telegram.client import BaseTelegramClient, MockTelegramClient, TelegramClient
 from viralpanel.telegram.notifier import TelegramNotifier
 
 
@@ -18,10 +18,21 @@ class SupervisionService:
         notifier: TelegramNotifier | None = None,
         supervised_mode: bool | None = None,
     ):
-        self.client = client or MockTelegramClient()
+        settings = get_settings()
+        if client is not None:
+            self.client = client
+        elif settings.pipeline_mock_mode:
+            self.client = MockTelegramClient()
+        else:
+            if not settings.telegram_bot_token:
+                raise ValueError("TELEGRAM_BOT_TOKEN is required when PIPELINE_MOCK_MODE=false")
+            self.client = TelegramClient(
+                bot_token=settings.telegram_bot_token,
+                default_chat_id=settings.telegram_chat_id,
+            )
         self.notifier = notifier or TelegramNotifier(client=self.client)
         self.supervised_mode = (
-            get_settings().telegram_supervised_mode if supervised_mode is None else supervised_mode
+            settings.telegram_supervised_mode if supervised_mode is None else supervised_mode
         )
 
     def handle_post_production(
@@ -96,6 +107,4 @@ class SupervisionService:
         self.notifier.notify_stage_completed(run_id, "supervision_decision", {"decision": new_status})
         return new_status
 
-        self.notifier.notify_stage_completed(run_id, "supervision_decision", {"decision": new_status})
-        return new_status
 
