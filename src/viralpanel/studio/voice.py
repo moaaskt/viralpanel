@@ -505,8 +505,13 @@ class FallbackVoiceSynthesizer(BaseVoiceSynthesizer):
             except Exception as e:
                 logger.warning("Falha ao inicializar Edge-TTS: %s", e)
 
-            # 3. Mock como salvaguarda
-            self.synthesizers.append(MockVoiceSynthesizer())
+            # 3. Mock apenas quando pipeline_mock_mode estiver explicitamente ativo
+            if settings.pipeline_mock_mode:
+                self.synthesizers.append(MockVoiceSynthesizer())
+            elif not self.synthesizers:
+                raise RuntimeError(
+                    "Nenhum sintetizador de voz real pôde ser inicializado com PIPELINE_MOCK_MODE=false."
+                )
 
     def synthesize(
         self,
