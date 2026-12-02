@@ -19,12 +19,12 @@ Requisitos ativos para comprovação e consolidação do pipeline real Discovery
 - [ ] **REAL-01**: Descoberta e download automáticos reais no TikTok (`TikTokDiscoveryScraper(use_fallback=False)` + `MediaDownloader`), aderentes a `config/scoring.yaml`, sem uso de vídeos manuais substitutos e com fallback default residual em `tiktok.py` alinhado a `DiscoverySettings`.
 - [ ] **REAL-02**: Transcrição real de fala em português via `WhisperTranscriber` (`faster-whisper`) sobre áudio extraído do TikTok, aplicando o portão mínimo de fala e limpeza atômica de mídia órfã em `InsufficientSpeechError`.
 - [ ] **REAL-03**: Roteirização real via `GeminiScriptWriter` / `GroqScriptWriter` com alinhamento integral à identidade editorial ZUNTO! (curiosidades, ciência, tecnologia, descobertas e mistérios) em `PERSONA` e `PROMPT_TEMPLATE` (`src/viralpanel/scripting/gemini.py`) e `MetadataGenerator.DEFAULT_HASHTAGS` (`src/viralpanel/publishing/metadata.py`).
-- [ ] **REAL-04**: Síntese real de voz neural via `EdgeTTSVoiceSynthesizer` (com sidecar `WordBoundary`) protegida por trava fail-closed em `FallbackVoiceSynthesizer` que proíbe instanciação de `MockVoiceSynthesizer` quando `PIPELINE_MOCK_MODE=false`.
+- [x] **REAL-04**: Síntese real de voz neural via `EdgeTTSVoiceSynthesizer` (com sidecar `WordBoundary`) protegida por trava fail-closed em `FallbackVoiceSynthesizer` que proíbe instanciação de `MockVoiceSynthesizer` quando `PIPELINE_MOCK_MODE=false`.
 
 ### Fronteiras de Segurança & Controle (GUARD)
 
-- [ ] **GUARD-01**: Modo de execução controlada com parada explícita ao término do estágio `production` (`StudioService`), sem invocar Telegram (`SupervisionService`) nem publicação (`PublishingService`).
-- [ ] **GUARD-02**: Travas fail-closed em `PublishingService._build_default_publishers()` e `build_default_services()` impedindo instanciação silenciosa de `MockPublisher` e `MockTelegramClient` quando `PIPELINE_MOCK_MODE=false`.
+- [x] **GUARD-01**: Modo de execução controlada com parada explícita ao término do estágio `production` (`StudioService`), sem invocar Telegram (`SupervisionService`) nem publicação (`PublishingService`).
+- [x] **GUARD-02**: Travas fail-closed em `PublishingService._build_default_publishers()` e `build_default_services()` impedindo instanciação silenciosa de `MockPublisher` e `MockTelegramClient` quando `PIPELINE_MOCK_MODE=false`.
 
 ### Execução E2E Real & Validação (E2E)
 
@@ -70,9 +70,9 @@ Itens adiados deliberadamente do `v1.2` e registrados para avaliação em milest
 | INFRA-01 | Phase 16 | Complete |
 | INFRA-02 | Phase 16 | Complete |
 | REAL-03 | Phase 17 | Pending |
-| REAL-04 | Phase 17 | Pending |
-| GUARD-01 | Phase 17 | Pending |
-| GUARD-02 | Phase 17 | Pending |
+| REAL-04 | Phase 17 | Complete |
+| GUARD-01 | Phase 17 | Complete |
+| GUARD-02 | Phase 17 | Complete |
 | REAL-01 | Phase 18 | Pending |
 | REAL-02 | Phase 18 | Pending |
 | E2E-01 | Phase 18 | Pending |

@@ -5,16 +5,16 @@ milestone_name: Real Autonomous Pipeline
 current_phase: 17
 current_phase_name: Hardening Fail-Closed, Parada Controlada e Alinhamento Editorial ZUNTO!
 status: executing
-stopped_at: Phase 17 context gathered
-last_updated: "2026-12-02T05:33:04.174Z"
+stopped_at: Completed 17-01-PLAN.md
+last_updated: "2026-12-02T05:47:57.076Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 17 execution started
-state_head: f7166aaeaa87761dbcce8f6ec22e8aec66d17dd6
+state_head: 67cb6c3cbe51ce7439d7d57a17d61ab5d6641f12
 progress:
   total_phases: 3
   completed_phases: 1
   total_plans: 3
-  completed_plans: 1
+  completed_plans: 2
   percent: 33
 ---
 
@@ -30,8 +30,8 @@ See: [.planning/PROJECT.md](file:///.planning/PROJECT.md) (updated 2026-12-02)
 ## Current Position
 
 Phase: 17 (Hardening Fail-Closed, Parada Controlada e Alinhamento Editorial ZUNTO!) — EXECUTING
-Plan: 1 of 2
-Status: Executing Phase 17
+Plan: 2 of 2
+Status: Ready to execute
 Last activity: 2026-12-02 — Phase 17 execution started
 
 ## Performance Metrics
@@ -59,6 +59,7 @@ Last activity: 2026-12-02 — Phase 17 execution started
 | Phase 14 P01 | 5min | 3 tasks | 3 files |
 | Phase 15 P01 | 6min | 4 tasks | 4 files |
 | Phase 16 P01 | 16min | 3 tasks | 0 files |
+| Phase 17 P01 | 12min | 3 tasks | 10 files |
 
 ## Accumulated Context
 
@@ -108,6 +109,8 @@ Last activity: 2026-12-02 — Phase 17 execution started
 - [v1.2 / Phase 17]: Testes obrigatórios comprovando caminhos de falha (ausência de credenciais, falha do Edge-TTS, bloqueio de mocks em modo real) e parada após o Studio sem invocar Telegram ou PublishingService
 - [Phase 16]: Manter src/, tests/, alembic/ e docker-compose.yml 100% imutáveis na Phase 16, validando binds loopback 127.0.0.1 e mantendo F-08 (Migration 003) adiada para v1.3+
 - [Phase 16]: Provisionar viralpanel_test de forma idempotente no contêiner postgres:16-alpine do Compose para rodar test_postgres_real_migration_and_strict_zero_drift com 0 skips sem expor TEST_DATABASE_URL no shell pai
+- [Phase 17]: D-01/D-02/D-03: Parada controlada stop_after='production' em tasks.py e cli.py ('viralpanel run-pipeline --stop-after production') encerrando apos StudioService.produce() sem instanciar Telegram nem Publishing (0 publicacoes)
+- [Phase 17]: D-04/D-05/D-06: Travas fail-closed estritas quando PIPELINE_MOCK_MODE=false em FallbackVoiceSynthesizer, PublishingService._build_default_publishers, SupervisionService e build_default_services
 
 ### Roadmap Evolution
 
@@ -134,6 +137,6 @@ Last activity: 2026-12-02 — Phase 17 execution started
 
 ## Session
 
-**Last session:** 2026-12-02T05:10:45.277Z
-**Stopped at:** Phase 17 context gathered
-**Resume file:** .planning/phases/17-hardening-fail-closed-parada-controlada-e-alinhamento-editor/17-CONTEXT.md
+**Last session:** 2026-12-02T05:47:57.027Z
+**Stopped at:** Completed 17-01-PLAN.md
+**Resume file:** None
