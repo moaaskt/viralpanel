@@ -152,7 +152,7 @@ def _run_pipeline(
     script = None
     selected_candidate = best
     skipped_urls: list[str] = []
-    max_candidate_attempts = 5
+    max_candidate_attempts = 15
 
     for attempt in range(1, max_candidate_attempts + 1):
         if selected_candidate is None:
