@@ -5,10 +5,10 @@ milestone_name: Real Autonomous Pipeline
 current_phase: 17
 current_phase_name: Hardening Fail-Closed, Parada Controlada e Alinhamento Editorial ZUNTO!
 status: planning
-stopped_at: Phase 16 complete, ready to plan Phase 17
-last_updated: "2026-12-02T04:29:22.474Z"
+stopped_at: Phase 17 context gathered
+last_updated: "2026-12-02T05:10:45.326Z"
 last_activity: 2026-12-02
-state_head: 22b6198b796c7a4aba5f731e31ce888b24a4e273
+state_head: dbf78c00f523d4db770131e1c903ae8547077481
 progress:
   total_phases: 3
   completed_phases: 1
@@ -134,6 +134,6 @@ Last activity: 2026-12-02
 
 ## Session
 
-**Last session:** 2026-12-01T23:11:59.811Z
-**Stopped at:** Phase 16 complete, ready to plan Phase 17
-**Resume file:** None
+**Last session:** 2026-12-02T05:10:45.277Z
+**Stopped at:** Phase 17 context gathered
+**Resume file:** .planning/phases/17-hardening-fail-closed-parada-controlada-e-alinhamento-editor/17-CONTEXT.md
