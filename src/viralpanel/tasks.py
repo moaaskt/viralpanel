@@ -15,6 +15,7 @@ from viralpanel.media.transcriber import MockTranscriber, WhisperTranscriber
 from viralpanel.models import PipelineRun
 from viralpanel.publishing.base import MockPublisher
 from viralpanel.publishing.service import PublishingService
+from viralpanel.media.visual_gate import SourceVisualQualityError
 from viralpanel.scripting.gemini import FallbackScriptWriter, MockGeminiScriptWriter
 from viralpanel.scripting.service import InsufficientSpeechError, ScriptingService
 
@@ -166,6 +167,10 @@ def _run_pipeline(
                 candidate_attempts=attempt,
             )
             break
+        except SourceVisualQualityError as exc:
+            logger.warning("Tentativa %d/%d rejeitada (triagem visual: %s)", attempt, max_candidate_attempts, exc)
+            skipped_urls.append(selected_candidate.url)
+            selected_candidate = discovery_service.select_best_candidate(db=db)
         except InsufficientSpeechError as exc:
             logger.warning("Tentativa %d/%d rejeitada (sem fala suficiente): %s", attempt, max_candidate_attempts, exc)
             skipped_urls.append(selected_candidate.url)

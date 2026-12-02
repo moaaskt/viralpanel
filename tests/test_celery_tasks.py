@@ -188,3 +188,116 @@ def test_trigger_daily_pipeline_stop_after_production_ends_at_studio(tmp_path):
         assert len(db.scalars(select(Publication)).all()) == 0
 
 
+def test_pipeline_skips_visual_rejected_candidate_and_advances(tmp_path) -> None:
+    from viralpanel.discovery.base import ScrapedVideoMetadata
+    from viralpanel.media.visual_gate import VisualQualityResult
+
+    eng = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(eng)
+    factory = sessionmaker(bind=eng, expire_on_commit=False)
+    locker = IdempotencyManager(client=fakeredis.FakeRedis())
+
+    class _TwoCandidateScraper:
+        def discover_trending(
+            self,
+            hashtags: list[str],
+            limit: int = 20,
+            seed_accounts: list[str] | None = None,
+            search_queries: list[str] | None = None,
+        ) -> list[ScrapedVideoMetadata]:
+            return [
+                ScrapedVideoMetadata(
+                    platform="tiktok",
+                    url="https://tiktok.com/@bad/video/1",
+                    author="bad",
+                    duration_seconds=30,
+                    views=5000000,
+                    likes=400000,
+                    comments=10000,
+                    shares=5000,
+                    title="Clean science",
+                ),
+                ScrapedVideoMetadata(
+                    platform="tiktok",
+                    url="https://tiktok.com/@good/video/2",
+                    author="good",
+                    duration_seconds=30,
+                    views=100000,
+                    likes=5000,
+                    comments=100,
+                    shares=50,
+                    title="Clean science",
+                ),
+            ]
+
+    created_files: list = []
+
+    class _TempDownloader:
+        def fetch(self, run_id: str, url: str):
+            tag = "bad" if "bad" in url else "good"
+            v = tmp_path / f"{tag}_source.mp4"
+            a = tmp_path / f"{tag}_audio.wav"
+            v.write_bytes(b"video")
+            a.write_bytes(b"audio")
+            created_files.append((tag, v, a))
+            return v, a
+
+    class _RejectFirstVisualGate:
+        def evaluate(self, video_path):
+            if "bad" in video_path.name:
+                return VisualQualityResult(
+                    approved=False,
+                    reason="hard_subs",
+                    checked_at="2026-12-02T00:00:00+00:00",
+                    metrics={"subtitle_ratio": 0.75},
+                    error=None,
+                )
+            return VisualQualityResult(
+                approved=True,
+                reason=None,
+                checked_at="2026-12-02T00:00:01+00:00",
+                metrics={"subtitle_ratio": 0.0},
+                error=None,
+            )
+
+    discovery, scripting, studio, _, _ = build_default_services(mock=True, stop_after="production")
+    discovery.scraper = _TwoCandidateScraper()
+    scripting.downloader = _TempDownloader()
+    scripting.visual_gate = _RejectFirstVisualGate()
+    storage = StorageManager(tmp_path)
+    studio.storage = storage
+
+    res = trigger_daily_pipeline.apply(
+        args=["2026-01-05"],
+        kwargs={
+            "session_factory": factory,
+            "locker": locker,
+            "discovery_service": discovery,
+            "scripting_service": scripting,
+            "studio_service": studio,
+            "stop_after": "production",
+        },
+    ).get()
+
+    assert res["status"] == "success"
+
+    # 1st candidate temporary files were cleaned up
+    bad_video, bad_audio = created_files[0][1], created_files[0][2]
+    assert not bad_video.exists()
+    assert not bad_audio.exists()
+
+    with factory() as db:
+        run = db.get(PipelineRun, res["run_id"])
+        assert run is not None
+        assert run.run_metadata["selected_video_url"] == "https://www.tiktok.com/@good/video/2"
+        assert run.run_metadata["skipped_candidates"] == ["https://www.tiktok.com/@bad/video/1"]
+        assert run.run_metadata["candidate_attempts"] == 2
+
+        bad_src = db.scalar(select(SourceVideo).where(SourceVideo.url == "https://www.tiktok.com/@bad/video/1"))
+        assert bad_src is not None
+        assert bad_src.status == "skipped_hard_subs"
+        assert bad_src.metrics["visual_quality_gate"]["reason"] == "hard_subs"
+        assert bad_src.metrics["visual_quality_gate"]["metrics"]["subtitle_ratio"] == 0.75
+
+
+
