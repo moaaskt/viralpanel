@@ -138,3 +138,53 @@ def test_run_pipeline_success(tmp_path):
         assert src_video.status in ("produced", "awaiting_approval", "approved")
         assert summary.get("approval_status") in ("awaiting_approval", "approved")
 
+
+def test_trigger_daily_pipeline_stop_after_production_ends_at_studio(tmp_path):
+    from viralpanel.models import Publication
+
+    eng = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(eng)
+    factory = sessionmaker(bind=eng, expire_on_commit=False)
+    locker = IdempotencyManager(client=fakeredis.FakeRedis())
+
+    discovery, scripting, studio, supervision, publishing = build_default_services(
+        mock=True,
+        stop_after="production",
+    )
+    assert supervision is None
+    assert publishing is None
+
+    storage = StorageManager(tmp_path)
+    scripting.downloader.storage = storage
+    studio.storage = storage
+
+    res = trigger_daily_pipeline.apply(
+        args=["2026-01-04"],
+        kwargs={
+            "session_factory": factory,
+            "locker": locker,
+            "discovery_service": discovery,
+            "scripting_service": scripting,
+            "studio_service": studio,
+            "supervision_service": supervision,
+            "publishing_service": publishing,
+            "stop_after": "production",
+        },
+    ).get()
+
+    assert res["status"] == "success"
+    assert res["final_asset_id"] is not None
+    assert res["approval_status"] is None
+    assert res["published_count"] == 0
+
+    with factory() as db:
+        run = db.get(PipelineRun, res["run_id"])
+        assert run is not None
+        assert run.stage == "production"
+        assert run.status == "success"
+        src_video = db.get(SourceVideo, res["selected_video_id"])
+        assert src_video is not None
+        assert src_video.status == "produced"
+        assert len(db.scalars(select(Publication)).all()) == 0
+
+
