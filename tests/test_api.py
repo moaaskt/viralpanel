@@ -8,7 +8,9 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from viralpanel.api import routes
 from viralpanel.api.app import create_app
+from viralpanel.config import Settings
 from viralpanel.database import get_db_session
 from viralpanel.models import Asset, Base, PipelineRun, Publication, Script, SourceVideo
 
@@ -190,3 +192,88 @@ def test_api_trigger_pipeline(mock_celery_delay, client):
     assert data["task_id"] == "mock-celery-task-12345"
     assert "sucesso" in data["message"]
     mock_celery_delay.assert_called_once()
+
+
+def test_settings_default_urls_use_ipv4_loopback(monkeypatch):
+    """Default service URLs must use 127.0.0.1 instead of localhost."""
+    for env_key in (
+        "DATABASE_URL",
+        "REDIS_URL",
+        "CELERY_BROKER_URL",
+        "CELERY_RESULT_BACKEND",
+    ):
+        monkeypatch.delenv(env_key, raising=False)
+
+    settings = Settings(_env_file=None)
+    assert (
+        settings.database_url
+        == "postgresql+psycopg2://viraluser:viralpass@127.0.0.1:5432/viralpanel"
+    )
+    assert settings.redis_url == "redis://127.0.0.1:6379/0"
+    assert settings.celery_broker_url == "redis://127.0.0.1:6379/0"
+    assert settings.celery_result_backend == "redis://127.0.0.1:6379/0"
+    for url in (
+        settings.database_url,
+        settings.redis_url,
+        settings.celery_broker_url,
+        settings.celery_result_backend,
+    ):
+        assert "localhost" not in url
+
+
+def test_api_health_reuses_cached_redis_client(client):
+    """Repeated /api/health calls reuse cached Redis client keyed by redis_url."""
+    mock_redis_client = MagicMock()
+    mock_redis_client.ping.return_value = True
+    mock_settings = MagicMock(redis_url="redis://127.0.0.1:6379/0")
+
+    routes._redis_clients.clear()
+    try:
+        with (
+            patch.object(routes, "get_settings", return_value=mock_settings),
+            patch("redis.Redis.from_url", return_value=mock_redis_client) as mock_from_url,
+        ):
+            res1 = client.get("/api/health")
+            res2 = client.get("/api/health")
+
+        assert res1.status_code == 200
+        assert res2.status_code == 200
+        assert res1.json()["redis"] == "connected"
+        assert res2.json()["redis"] == "connected"
+        mock_from_url.assert_called_once_with(
+            "redis://127.0.0.1:6379/0",
+            socket_connect_timeout=1.0,
+            socket_timeout=1.0,
+        )
+        assert mock_redis_client.ping.call_count == 2
+    finally:
+        routes._redis_clients.clear()
+
+
+def test_api_health_handles_redis_ping_error_with_cached_client(client):
+    """/api/health returns 200 with redis error details when ping() raises."""
+    mock_redis_client = MagicMock()
+    mock_redis_client.ping.side_effect = RuntimeError("connection refused")
+    mock_settings = MagicMock(redis_url="redis://127.0.0.1:6379/0")
+
+    routes._redis_clients.clear()
+    try:
+        with (
+            patch.object(routes, "get_settings", return_value=mock_settings),
+            patch("redis.Redis.from_url", return_value=mock_redis_client) as mock_from_url,
+        ):
+            res = client.get("/api/health")
+
+        assert res.status_code == 200
+        data = res.json()
+        assert data["status"] == "healthy"
+        assert data["database"] == "connected"
+        assert data["redis"].startswith("error: ")
+        assert "connection refused" in data["redis"]
+        mock_from_url.assert_called_once_with(
+            "redis://127.0.0.1:6379/0",
+            socket_connect_timeout=1.0,
+            socket_timeout=1.0,
+        )
+    finally:
+        routes._redis_clients.clear()
