@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import {
   Clock,
   CheckCircle2,
@@ -45,14 +45,15 @@ import {
 import {
   fetchHealth,
   fetchRuns,
-  HealthResponse,
-  PipelineRun,
+  type HealthResponse,
+  type PipelineRun,
 } from '@/services/api'
 
 export function PipelinePage() {
   const [health, setHealth] = useState<HealthResponse | null>(null)
   const [runs, setRuns] = useState<PipelineRun[]>([])
   const [loading, setLoading] = useState(false)
+  const hasLoadedRef = useRef(false)
   const [selectedRun, setSelectedRun] = useState<PipelineRun | null>(null)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -71,29 +72,47 @@ export function PipelinePage() {
     setTimeout(() => setCopied(false), 2000)
   }
 
-  const loadData = useCallback(async () => {
+  const loadHealth = useCallback(async () => {
     try {
-      setLoading(true)
-      const [hData, rData] = await Promise.all([
-        fetchHealth(),
-        fetchRuns(50),
-      ])
+      const hData = await fetchHealth()
       setHealth(hData)
+    } catch {
+      // Health indicator updates independently without blocking primary data
+    }
+  }, [])
+
+  const loadData = useCallback(async (silent = false) => {
+    const showLoading = !silent || !hasLoadedRef.current
+    try {
+      if (showLoading) setLoading(true)
+      const rData = await fetchRuns(50)
       setRuns(rData)
-    } catch (err: any) {
+      hasLoadedRef.current = true
+    } catch (err: unknown) {
       toast.error('Erro ao carregar execuções da esteira', {
-        description: err.message,
+        description: err instanceof Error ? err.message : undefined,
       })
     } finally {
-      setLoading(false)
+      if (showLoading) setLoading(false)
     }
   }, [])
 
   useEffect(() => {
-    loadData()
-    const interval = setInterval(loadData, 8000)
-    return () => clearInterval(interval)
-  }, [loadData])
+    let active = true
+    void Promise.resolve().then(() => {
+      if (!active) return
+      void loadData(false)
+      void loadHealth()
+    })
+    const interval = setInterval(() => {
+      void loadData(true)
+      void loadHealth()
+    }, 8000)
+    return () => {
+      active = false
+      clearInterval(interval)
+    }
+  }, [loadData, loadHealth])
 
   // Solid, non-neon badge colors
   const getStatusBadge = (status: string) => {
@@ -144,7 +163,10 @@ export function PipelinePage() {
         subtitle='Monitoramento detalhado dos estágios e tarefas em fila Celery'
         health={health}
         isLoading={loading}
-        onRefresh={loadData}
+        onRefresh={() => {
+          void loadData(false)
+          void loadHealth()
+        }}
       />
 
       <Main className='flex flex-col gap-6 p-4 sm:p-6 lg:p-8 max-w-[1600px] mx-auto w-full'>

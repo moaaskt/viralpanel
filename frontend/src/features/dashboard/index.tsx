@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import { Link } from '@tanstack/react-router'
 import {
   Film,
@@ -47,11 +47,11 @@ import {
   fetchRuns,
   fetchVideos,
   fetchScripts,
-  HealthResponse,
-  StatsResponse,
-  PipelineRun,
-  SourceVideo,
-  Script,
+  type HealthResponse,
+  type StatsResponse,
+  type PipelineRun,
+  type SourceVideo,
+  type Script,
 } from '@/services/api'
 
 function InstagramIcon(props: React.SVGProps<SVGSVGElement>) {
@@ -88,6 +88,7 @@ export function Dashboard() {
   const [runs, setRuns] = useState<PipelineRun[]>([])
   const [videos, setVideos] = useState<SourceVideo[]>([])
   const [loading, setLoading] = useState(false)
+  const hasLoadedRef = useRef(false)
 
   // Script preview modal
   const [selectedVideo, setSelectedVideo] = useState<SourceVideo | null>(null)
@@ -95,33 +96,55 @@ export function Dashboard() {
   const [scriptLoading, setScriptLoading] = useState(false)
   const [dialogOpen, setDialogOpen] = useState(false)
 
-  const loadData = useCallback(async () => {
+  const loadHealth = useCallback(async () => {
     try {
-      setLoading(true)
-      const [hData, sData, rData, vData] = await Promise.all([
-        fetchHealth(),
+      const hData = await fetchHealth()
+      setHealth(hData)
+    } catch {
+      // Health indicator updates independently without blocking primary data
+    }
+  }, [])
+
+  const loadData = useCallback(async (silent = false) => {
+    const showLoading = !silent || !hasLoadedRef.current
+    try {
+      if (showLoading) setLoading(true)
+      const [sData, rData, vData] = await Promise.all([
         fetchStats(),
         fetchRuns(6),
         fetchVideos(5),
       ])
-      setHealth(hData)
       setStats(sData)
       setRuns(rData)
       setVideos(vData)
-    } catch (err: any) {
+      hasLoadedRef.current = true
+    } catch (err: unknown) {
       toast.error('Erro ao conectar à API do ViralPanel', {
-        description: err.message || 'Verifique se o backend FastAPI está em execução na porta 8000.',
+        description:
+          (err instanceof Error ? err.message : undefined) ||
+          'Verifique se o backend FastAPI está em execução na porta 8000.',
       })
     } finally {
-      setLoading(false)
+      if (showLoading) setLoading(false)
     }
   }, [])
 
   useEffect(() => {
-    loadData()
-    const interval = setInterval(loadData, 10000)
-    return () => clearInterval(interval)
-  }, [loadData])
+    let active = true
+    void Promise.resolve().then(() => {
+      if (!active) return
+      void loadData(false)
+      void loadHealth()
+    })
+    const interval = setInterval(() => {
+      void loadData(true)
+      void loadHealth()
+    }, 10000)
+    return () => {
+      active = false
+      clearInterval(interval)
+    }
+  }, [loadData, loadHealth])
 
   const handleOpenScript = async (video: SourceVideo) => {
     setSelectedVideo(video)
@@ -141,8 +164,10 @@ export function Dashboard() {
           created_at: new Date().toISOString(),
         })
       }
-    } catch (err: any) {
-      toast.error('Erro ao buscar roteiro', { description: err.message })
+    } catch (err: unknown) {
+      toast.error('Erro ao buscar roteiro', {
+        description: err instanceof Error ? err.message : undefined,
+      })
     } finally {
       setScriptLoading(false)
     }
@@ -199,7 +224,10 @@ export function Dashboard() {
         subtitle='Painel de controle e monitoramento autônomo do pipeline'
         health={health}
         isLoading={loading}
-        onRefresh={loadData}
+        onRefresh={() => {
+          void loadData(false)
+          void loadHealth()
+        }}
       />
 
       <Main className='flex flex-col gap-6 p-4 sm:p-6 lg:p-8 max-w-[1600px] mx-auto w-full'>
