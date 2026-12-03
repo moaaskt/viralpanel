@@ -18,3 +18,8 @@ def test_relationships():
         s.commit()
         assert v.scripts[0].assets[0].publications[0].platform == "tiktok"
         assert r.status == "running"
+        assert a.status == "active"
+        assert a.purged_at is None
+        assert v.reservation_token is None
+        assert v.lease_expires_at is None
+        assert v.claimed_run_id is None

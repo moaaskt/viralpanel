@@ -205,7 +205,7 @@ def test_migration_002_upgrade_and_downgrade(alembic_config_sqlite):
 
 
 def test_upgrade_clean_database_to_head(alembic_config_sqlite):
-    """Verify clean database upgrades straight to head with all 5 tables and metadata_json."""
+    """Verify clean database upgrades straight to head (003) with all 5 tables and 002/003 columns."""
     cfg, engine = alembic_config_sqlite
 
     with engine.connect() as conn:
@@ -217,11 +217,85 @@ def test_upgrade_clean_database_to_head(alembic_config_sqlite):
         tables = set(inspector.get_table_names())
         assert KNOWN_TABLES.issubset(tables)
 
-        columns = [c["name"] for c in inspector.get_columns("scripts")]
-        assert "metadata_json" in columns
+        scripts_cols = [c["name"] for c in inspector.get_columns("scripts")]
+        assert "metadata_json" in scripts_cols
+
+        assets_cols = {c["name"]: c for c in inspector.get_columns("assets")}
+        assert "status" in assets_cols
+        assert "purged_at" in assets_cols
+        assert assets_cols["status"]["nullable"] is False
+        assert "active" in str(assets_cols["status"]["default"])
+
+        assets_indexes = {idx["name"] for idx in inspector.get_indexes("assets")}
+        assert "ix_assets_status" in assets_indexes
+
+        sv_cols = {c["name"]: c for c in inspector.get_columns("source_videos")}
+        assert "reservation_token" in sv_cols
+        assert "lease_expires_at" in sv_cols
+        assert "claimed_run_id" in sv_cols
+
+        sv_indexes = {idx["name"] for idx in inspector.get_indexes("source_videos")}
+        assert "ix_source_videos_claimed_run_id" in sv_indexes
 
         mc = MigrationContext.configure(conn)
-        assert mc.get_current_revision() == "002"
+        assert mc.get_current_revision() == "003"
+
+
+def test_migration_003_upgrade_and_downgrade(alembic_config_sqlite):
+    """Verify incremental upgrade from 002 to 003 adds asset lifecycle & lease columns and downgrade reverts to 002."""
+    cfg, engine = alembic_config_sqlite
+
+    with engine.connect() as conn:
+        cfg.attributes["connection"] = conn
+        command.upgrade(cfg, "002")
+
+    with engine.connect() as conn:
+        assets_cols_002 = [c["name"] for c in inspect(conn).get_columns("assets")]
+        sv_cols_002 = [c["name"] for c in inspect(conn).get_columns("source_videos")]
+        assert "status" not in assets_cols_002
+        assert "purged_at" not in assets_cols_002
+        assert "reservation_token" not in sv_cols_002
+        assert "lease_expires_at" not in sv_cols_002
+        assert "claimed_run_id" not in sv_cols_002
+
+    with engine.connect() as conn:
+        cfg.attributes["connection"] = conn
+        command.upgrade(cfg, "003")
+
+    with engine.connect() as conn:
+        inspector = inspect(conn)
+        assets_cols_003 = {c["name"]: c for c in inspector.get_columns("assets")}
+        sv_cols_003 = {c["name"]: c for c in inspector.get_columns("source_videos")}
+        assert "status" in assets_cols_003
+        assert "purged_at" in assets_cols_003
+        assert "active" in str(assets_cols_003["status"]["default"])
+        assert "reservation_token" in sv_cols_003
+        assert "lease_expires_at" in sv_cols_003
+        assert "claimed_run_id" in sv_cols_003
+        assert "ix_assets_status" in {idx["name"] for idx in inspector.get_indexes("assets")}
+        assert "ix_source_videos_claimed_run_id" in {
+            idx["name"] for idx in inspector.get_indexes("source_videos")
+        }
+        assert MigrationContext.configure(conn).get_current_revision() == "003"
+
+    with engine.connect() as conn:
+        cfg.attributes["connection"] = conn
+        command.downgrade(cfg, "002")
+
+    with engine.connect() as conn:
+        inspector = inspect(conn)
+        assets_cols_down = [c["name"] for c in inspector.get_columns("assets")]
+        sv_cols_down = [c["name"] for c in inspector.get_columns("source_videos")]
+        assert "status" not in assets_cols_down
+        assert "purged_at" not in assets_cols_down
+        assert "reservation_token" not in sv_cols_down
+        assert "lease_expires_at" not in sv_cols_down
+        assert "claimed_run_id" not in sv_cols_down
+        assert "ix_assets_status" not in {idx["name"] for idx in inspector.get_indexes("assets")}
+        assert "ix_source_videos_claimed_run_id" not in {
+            idx["name"] for idx in inspector.get_indexes("source_videos")
+        }
+        assert MigrationContext.configure(conn).get_current_revision() == "002"
 
 
 def test_incremental_migration_001_to_002_and_data_integrity(alembic_config_sqlite):
@@ -330,7 +404,12 @@ def test_migration_roundtrip_cycle(alembic_config_sqlite):
         inspector = inspect(conn)
         assert KNOWN_TABLES.issubset(set(inspector.get_table_names()))
         assert "metadata_json" in [c["name"] for c in inspector.get_columns("scripts")]
-        assert MigrationContext.configure(conn).get_current_revision() == "002"
+        assert "status" in [c["name"] for c in inspector.get_columns("assets")]
+        assert "purged_at" in [c["name"] for c in inspector.get_columns("assets")]
+        assert "reservation_token" in [c["name"] for c in inspector.get_columns("source_videos")]
+        assert "lease_expires_at" in [c["name"] for c in inspector.get_columns("source_videos")]
+        assert "claimed_run_id" in [c["name"] for c in inspector.get_columns("source_videos")]
+        assert MigrationContext.configure(conn).get_current_revision() == "003"
 
 
 def test_schema_no_drift_compare_metadata(alembic_config_sqlite):

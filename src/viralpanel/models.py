@@ -26,6 +26,9 @@ class SourceVideo(Base):
     score: Mapped[float | None] = mapped_column(Float, index=True)
     collected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     status: Mapped[str] = mapped_column(String(32), default="pending", index=True)
+    reservation_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    claimed_run_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
 
     scripts: Mapped[list["Script"]] = relationship(back_populates="source_video")
 
@@ -55,6 +58,8 @@ class Asset(Base):
     file_path: Mapped[str] = mapped_column(String(512))
     duration_seconds: Mapped[float | None] = mapped_column(Float)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    status: Mapped[str] = mapped_column(String(32), default="active", server_default="active", index=True)
+    purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     script: Mapped["Script"] = relationship(back_populates="assets")
     publications: Mapped[list["Publication"]] = relationship(back_populates="asset")
