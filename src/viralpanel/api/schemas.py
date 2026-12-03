@@ -57,6 +57,7 @@ class ScriptSchema(BaseModel):
     hook: Optional[str] = None
     version: int
     created_at: datetime
+    metadata_json: Optional[Dict[str, Any]] = None
 
 
 class AssetSchema(BaseModel):
