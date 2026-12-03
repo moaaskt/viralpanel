@@ -21,6 +21,26 @@
 
 ---
 
+## Phase Details
+
+### Phase 19: Asset Lifecycle (`Migration 003`), Concorrência Multi-Worker e API
+**Goal:** Implementar ciclo de vida de `Asset` (`Asset.status` e `Asset.purged_at` via Migration `003`), padronizar `PipelineRun.status = "completed"`, adicionar seleção atômica multi-worker (`SELECT ... FOR UPDATE SKIP LOCKED`, `reservation_token`, `lease_expires_at`, `claimed_run_id`) e expor `metadata_json` em `ScriptSchema` com limpeza de dead code residual.  
+**Depends on:** Milestone v1.2 concluído  
+**Requirements:** ASSET-01, CORE-01, CORE-02, CORE-03, CORE-04  
+**Plans:** 2 plans
+
+### Phase 20: Bot Telegram Interativo & Publicação Social Oficial
+**Goal:** Implementar receptor interativo de callbacks no Telegram e adaptadores reais TikTok v2, Meta Graph v21.0 e YouTube Data API v3 (`F-02`).  
+**Depends on:** Phase 19  
+**Requirements:** PUB-01, PUB-02  
+
+### Phase 21: Homologação E2E Supervisionada (Telegram → Publicação)
+**Goal:** Validar ponta a ponta com aprovação humana no Telegram e registro de publicações no PostgreSQL.  
+**Depends on:** Phase 20  
+**Requirements:** PUB-03  
+
+---
+
 ## Progress
 
 | Phase | Milestone | Plans Complete | Status | Completed |
