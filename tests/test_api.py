@@ -126,8 +126,21 @@ def test_api_videos_scripts_and_assets(client, db_session):
         hook="Pare de procrastinar agora!",
         script_text="Texto completo do roteiro...",
         version=1,
+        metadata_json={
+            "factual_claims": [{"claim": "Foco exige eliminação de distrações."}],
+            "closing_thought": "Você não sabia. Agora sabe.",
+            "cta": "Salva esse vídeo.",
+        },
     )
-    db_session.add(script)
+    script_without_meta = Script(
+        id="sc-2",
+        source_video_id=video.id,
+        hook="Segundo roteiro",
+        script_text="Texto sem metadata.",
+        version=2,
+        metadata_json=None,
+    )
+    db_session.add_all([script, script_without_meta])
     db_session.flush()
 
     asset = Asset(
@@ -160,8 +173,15 @@ def test_api_videos_scripts_and_assets(client, db_session):
     res_scripts = client.get(f"/api/scripts?source_video_id={video.id}")
     assert res_scripts.status_code == 200
     s_data = res_scripts.json()
-    assert len(s_data) == 1
-    assert "Pare de procrastinar" in s_data[0]["hook"]
+    assert len(s_data) == 2
+    by_id = {item["id"]: item for item in s_data}
+    assert "Pare de procrastinar" in by_id["sc-1"]["hook"]
+    assert by_id["sc-1"]["metadata_json"] == {
+        "factual_claims": [{"claim": "Foco exige eliminação de distrações."}],
+        "closing_thought": "Você não sabia. Agora sabe.",
+        "cta": "Salva esse vídeo.",
+    }
+    assert by_id["sc-2"]["metadata_json"] is None
 
     # Test /api/assets
     res_assets = client.get(f"/api/assets?script_id={script.id}")
