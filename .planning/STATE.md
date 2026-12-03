@@ -5,16 +5,16 @@ milestone_name: Autonomous Publishing & Production Hardening
 current_phase: 19
 current_phase_name: Asset Lifecycle (Migration 003), Concorrência Multi-Worker e API
 status: executing
-stopped_at: Phase 19 context gathered
-last_updated: "2026-12-03T02:46:55.280Z"
+stopped_at: Completed 19-01-PLAN.md
+last_updated: "2026-12-03T02:51:56.737Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 19 execution started
-state_head: 3d12db36ee2c03f3a9393c4fdc147eac45ca1f71
+state_head: f33d00ca0fe1e5828fbf4b47c0a66c80487aa5a2
 progress:
   total_phases: 3
   completed_phases: 0
   total_plans: 2
-  completed_plans: 0
+  completed_plans: 1
   percent: 0
 ---
 
@@ -30,8 +30,8 @@ See: [.planning/PROJECT.md](file:///.planning/PROJECT.md) (updated 2026-12-02)
 ## Current Position
 
 Phase: 19 (Asset Lifecycle (Migration 003), Concorrência Multi-Worker e API) — EXECUTING
-Plan: 1 of 2
-Status: Executing Phase 19
+Plan: 2 of 2
+Status: Ready to execute
 Last activity: 2026-12-02 — Phase 19 execution started
 
 ## Performance Metrics
@@ -61,6 +61,7 @@ Last activity: 2026-12-02 — Phase 19 execution started
 | Phase 16 P01 | 16min | 3 tasks | 0 files |
 | Phase 17 P01 | 12min | 3 tasks | 10 files |
 | Phase 17 P02 | 3min | 3 tasks | 6 files |
+| Phase 19 P01 | 4min | 2 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -112,6 +113,8 @@ Last activity: 2026-12-02 — Phase 19 execution started
 - [Phase 16]: Provisionar viralpanel_test de forma idempotente no contêiner postgres:16-alpine do Compose para rodar test_postgres_real_migration_and_strict_zero_drift com 0 skips sem expor TEST_DATABASE_URL no shell pai
 - [Phase 17]: D-01/D-02/D-03: Parada controlada stop_after='production' em tasks.py e cli.py ('viralpanel run-pipeline --stop-after production') encerrando apos StudioService.produce() sem instanciar Telegram nem Publishing (0 publicacoes)
 - [Phase 17]: D-04/D-05/D-06: Travas fail-closed estritas quando PIPELINE_MOCK_MODE=false em FallbackVoiceSynthesizer, PublishingService._build_default_publishers, SupervisionService e build_default_services
+- [Phase 19]: Migration 003 adiciona Asset.status (server_default='active', ix_assets_status), Asset.purged_at e colunas de lease/fencing em SourceVideo mantendo 001/002 imutaveis
+- [Phase 19]: StorageManager.cleanup_old_runs(days_retention=7, db=None) marca assets removidos e orfaos sob base_dir como purged com db.rollback() em falhas
 
 ### Roadmap Evolution
 
@@ -139,9 +142,9 @@ Last activity: 2026-12-02 — Phase 19 execution started
 
 ## Session
 
-**Last session:** 2026-12-02T22:31:58.770Z
-**Stopped at:** Phase 19 context gathered
-**Resume file:** .planning/phases/19-asset-lifecycle-migration-003-concorr-ncia-multi-worker-e-ap/19-CONTEXT.md
+**Last session:** 2026-12-03T02:51:56.699Z
+**Stopped at:** Completed 19-01-PLAN.md
+**Resume file:** None
 
 ## Operator Next Steps
 

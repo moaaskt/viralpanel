@@ -27,7 +27,9 @@
 **Goal:** Implementar ciclo de vida de `Asset` (`Asset.status` e `Asset.purged_at` via Migration `003`), padronizar `PipelineRun.status = "completed"`, adicionar seleção atômica multi-worker (`SELECT ... FOR UPDATE SKIP LOCKED`, `reservation_token`, `lease_expires_at`, `claimed_run_id`) e expor `metadata_json` em `ScriptSchema` com limpeza de dead code residual.  
 **Depends on:** Milestone v1.2 concluído  
 **Requirements:** ASSET-01, CORE-01, CORE-02, CORE-03, CORE-04  
-**Plans:** 2 plans
+**Plans:** 1/2 plans executed
+- [x] 19-01-PLAN.md
+- [ ] 19-02-PLAN.md
 
 ### Phase 20: Bot Telegram Interativo & Publicação Social Oficial
 **Goal:** Implementar receptor interativo de callbacks no Telegram e adaptadores reais TikTok v2, Meta Graph v21.0 e YouTube Data API v3 (`F-02`).  
@@ -45,6 +47,6 @@
 
 | Phase | Milestone | Plans Complete | Status | Completed |
 |---|---|---|---|---|
-| 19. Asset Lifecycle, Concorrência e API | v1.3 | 0/0 | Not started | — |
+| 19. Asset Lifecycle, Concorrência e API | v1.3 | 1/2 | In Progress | — |
 | 20. Bot Telegram & Publicação Oficial | v1.3 | 0/0 | Not started | — |
 | 21. Homologação E2E Supervisionada | v1.3 | 0/0 | Not started | — |

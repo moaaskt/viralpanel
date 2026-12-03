@@ -8,7 +8,7 @@
 ## v1.3 Requirements
 
 ### Ciclo de Vida de Assets & Banco (`ASSET`)
-- [ ] **ASSET-01 (`F-08`):** Adição da coluna `Asset.status` e migração Alembic `003_add_status_to_assets.py` para rastreio de expiração/purga (`"purged"`) em `StorageManager.cleanup_old_runs()` com zero schema drift em PostgreSQL 16.
+- [x] **ASSET-01 (`F-08`):** Adição da coluna `Asset.status` e migração Alembic `003_add_status_to_assets.py` para rastreio de expiração/purga (`"purged"`) em `StorageManager.cleanup_old_runs()` com zero schema drift em PostgreSQL 16.
 
 ### Concorrência, Recuperação & API (`CORE`)
 - [ ] **CORE-01 (`F-03`):** Padronização canônica de `PipelineRun.status` entre `tasks.py` e `api/routes.py` (`"completed"`).
@@ -27,7 +27,7 @@
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| ASSET-01 | Phase 19 | Pending |
+| ASSET-01 | Phase 19 | Complete |
 | CORE-01 | Phase 19 | Pending |
 | CORE-02 | Phase 19 | Pending |
 | CORE-03 | Phase 19 | Pending |
