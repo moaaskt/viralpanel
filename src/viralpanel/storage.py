@@ -1,8 +1,16 @@
+import logging
 import shutil
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
 from viralpanel.config import get_settings
+from viralpanel.models import Asset
+
+logger = logging.getLogger(__name__)
 
 
 class StorageManager:
@@ -29,13 +37,50 @@ class StorageManager:
         target.write_bytes(data)
         return target
 
-    def cleanup_old_runs(self, days_retention: int = 7) -> int:
-        if not self.runs_dir.exists():
-            return 0
-        cutoff = time.time() - days_retention * 86400
-        removed = 0
-        for d in self.runs_dir.iterdir():
-            if d.is_dir() and d.stat().st_mtime < cutoff:
-                shutil.rmtree(d)
-                removed += 1
-        return removed
+    def cleanup_old_runs(self, days_retention: int = 7, db: Session | None = None) -> int:
+        removed_dirs: list[Path] = []
+        if self.runs_dir.exists():
+            cutoff = time.time() - days_retention * 86400
+            for d in self.runs_dir.iterdir():
+                if d.is_dir() and d.stat().st_mtime < cutoff:
+                    safe_dir = self._safe(d)
+                    shutil.rmtree(safe_dir)
+                    removed_dirs.append(safe_dir)
+
+        if db is not None:
+            self._reconcile_purged_assets(db=db, removed_dirs=removed_dirs)
+
+        return len(removed_dirs)
+
+    def _reconcile_purged_assets(self, db: Session, removed_dirs: list[Path]) -> None:
+        try:
+            assets = db.scalars(
+                select(Asset).where(Asset.status.is_distinct_from("purged"))
+            ).all()
+            now = datetime.now(timezone.utc)
+            updated = False
+
+            for asset in assets:
+                if not asset.file_path:
+                    continue
+                path = Path(asset.file_path)
+                if not path.is_absolute():
+                    continue
+                try:
+                    resolved = path.resolve()
+                except OSError:
+                    continue
+                if not resolved.is_relative_to(self.base_dir):
+                    continue
+
+                in_removed_dir = any(resolved.is_relative_to(rd) for rd in removed_dirs)
+                if in_removed_dir or not resolved.exists():
+                    asset.status = "purged"
+                    asset.purged_at = now
+                    updated = True
+
+            if updated:
+                db.commit()
+        except Exception as exc:
+            db.rollback()
+            logger.warning("Failed to update purged asset lifecycle in database: %s", exc)
