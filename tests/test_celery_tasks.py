@@ -444,39 +444,44 @@ def test_fencing_blocks_stale_worker_in_scripting_service(tmp_path):
     scripting.downloader.storage = StorageManager(tmp_path)
 
     now = datetime.now(timezone.utc)
-    with factory() as db:
+    with factory() as setup_db:
         sv = SourceVideo(
             url="https://www.tiktok.com/@fencing/video/worker-race",
             author="fencing",
             score=95.0,
             status="pending",
         )
-        db.add(sv)
-        db.commit()
+        setup_db.add(sv)
+        setup_db.commit()
+        sv_id = sv.id
 
-        worker1_claim = discovery.select_best_candidate(db, lease_seconds=60, run_id="run-w1")
+    db1 = factory()
+    try:
+        worker1_claim = discovery.select_best_candidate(db1, lease_seconds=60, run_id="run-w1")
         assert worker1_claim is not None
         stale_token = worker1_claim.reservation_token
 
-        # Simula expiração e tomada da reserva pelo worker 2
-        worker1_claim.lease_expires_at = now - timedelta(seconds=5)
-        db.commit()
+        # Simula expiração e tomada da reserva pelo worker 2 em outra sessão
+        with factory() as db2:
+            expired_row = db2.get(SourceVideo, sv_id)
+            assert expired_row is not None
+            expired_row.lease_expires_at = now - timedelta(seconds=5)
+            db2.commit()
 
-    with factory() as db2:
-        worker2_claim = discovery.select_best_candidate(db2, lease_seconds=60, run_id="run-w2")
-        assert worker2_claim is not None
-        assert worker2_claim.reservation_token != stale_token
-        fresh_token = worker2_claim.reservation_token
+            worker2_claim = discovery.select_best_candidate(db2, lease_seconds=60, run_id="run-w2")
+            assert worker2_claim is not None
+            assert worker2_claim.reservation_token != stale_token
+            fresh_token = worker2_claim.reservation_token
 
-    # Worker 1 acorda com objeto antigo (reservation_token = stale_token) e tenta rodar scripting
-    with factory() as db1:
-        stale_obj = db1.get(SourceVideo, sv.id)
-        stale_obj.reservation_token = stale_token
+        # Worker 1 ainda mantém o objeto worker1_claim com stale_token em memória
+        assert worker1_claim.reservation_token == stale_token
         with pytest.raises(StaleReservationError):
-            scripting.process(db1, run_id="run-w1", source=stale_obj)
+            scripting.process(db1, run_id="run-w1", source=worker1_claim)
+    finally:
+        db1.close()
 
     with factory() as verify_db:
-        current = verify_db.get(SourceVideo, sv.id)
+        current = verify_db.get(SourceVideo, sv_id)
         assert current is not None
         assert current.status == "analyzing"
         assert current.reservation_token == fresh_token

@@ -74,7 +74,7 @@ def _cmd_run_pipeline(args: argparse.Namespace) -> int:
 
     result = trigger_daily_pipeline(**kwargs)
     print(f"Pipeline execution finished: {result}")
-    return 0 if result.get("status") in ("success", "skipped") else 1
+    return 0 if result.get("status") in ("completed", "success", "skipped") else 1
 
 
 def build_parser() -> argparse.ArgumentParser:
