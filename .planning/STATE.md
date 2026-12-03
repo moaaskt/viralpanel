@@ -1,21 +1,21 @@
 ---
 gsd_state_version: "1.0"
-milestone: v1.2
-milestone_name: Real Autonomous Pipeline
-current_phase: 17
-current_phase_name: Hardening Fail-Closed, Parada Controlada e Alinhamento Editorial ZUNTO!
+milestone: v1.3
+milestone_name: Autonomous Publishing & Production Hardening
+current_phase: 19
+current_phase_name: Asset Lifecycle (Migration 003), Concorrência Multi-Worker e API
 status: executing
-stopped_at: Phase 17 context gathered
-last_updated: "2026-12-02T05:33:04.174Z"
+stopped_at: Completed 19-01-PLAN.md
+last_updated: "2026-12-03T02:51:56.737Z"
 last_activity: 2026-12-02
-last_activity_desc: Phase 17 execution started
-state_head: f7166aaeaa87761dbcce8f6ec22e8aec66d17dd6
+last_activity_desc: Phase 19 execution started
+state_head: f33d00ca0fe1e5828fbf4b47c0a66c80487aa5a2
 progress:
   total_phases: 3
-  completed_phases: 1
-  total_plans: 3
+  completed_phases: 0
+  total_plans: 2
   completed_plans: 1
-  percent: 33
+  percent: 0
 ---
 
 # Project State
@@ -25,14 +25,14 @@ progress:
 See: [.planning/PROJECT.md](file:///.planning/PROJECT.md) (updated 2026-12-02)
 
 **Core value:** Automatizar 100% do ciclo de descoberta, produção e publicação de vídeos curtos de alta qualidade, comprovando na v1.2 a execução real Discovery-to-Studio sem mocks silenciosos.  
-**Current focus:** Phase 17 — Hardening Fail-Closed, Parada Controlada e Alinhamento Editorial ZUNTO!
+**Current focus:** Phase 19 — Asset Lifecycle (Migration 003), Concorrência Multi-Worker e API
 
 ## Current Position
 
-Phase: 17 (Hardening Fail-Closed, Parada Controlada e Alinhamento Editorial ZUNTO!) — EXECUTING
-Plan: 1 of 2
-Status: Executing Phase 17
-Last activity: 2026-12-02 — Phase 17 execution started
+Phase: 19 (Asset Lifecycle (Migration 003), Concorrência Multi-Worker e API) — EXECUTING
+Plan: 2 of 2
+Status: Ready to execute
+Last activity: 2026-12-02 — Phase 19 execution started
 
 ## Performance Metrics
 
@@ -59,6 +59,9 @@ Last activity: 2026-12-02 — Phase 17 execution started
 | Phase 14 P01 | 5min | 3 tasks | 3 files |
 | Phase 15 P01 | 6min | 4 tasks | 4 files |
 | Phase 16 P01 | 16min | 3 tasks | 0 files |
+| Phase 17 P01 | 12min | 3 tasks | 10 files |
+| Phase 17 P02 | 3min | 3 tasks | 6 files |
+| Phase 19 P01 | 4min | 2 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -108,6 +111,10 @@ Last activity: 2026-12-02 — Phase 17 execution started
 - [v1.2 / Phase 17]: Testes obrigatórios comprovando caminhos de falha (ausência de credenciais, falha do Edge-TTS, bloqueio de mocks em modo real) e parada após o Studio sem invocar Telegram ou PublishingService
 - [Phase 16]: Manter src/, tests/, alembic/ e docker-compose.yml 100% imutáveis na Phase 16, validando binds loopback 127.0.0.1 e mantendo F-08 (Migration 003) adiada para v1.3+
 - [Phase 16]: Provisionar viralpanel_test de forma idempotente no contêiner postgres:16-alpine do Compose para rodar test_postgres_real_migration_and_strict_zero_drift com 0 skips sem expor TEST_DATABASE_URL no shell pai
+- [Phase 17]: D-01/D-02/D-03: Parada controlada stop_after='production' em tasks.py e cli.py ('viralpanel run-pipeline --stop-after production') encerrando apos StudioService.produce() sem instanciar Telegram nem Publishing (0 publicacoes)
+- [Phase 17]: D-04/D-05/D-06: Travas fail-closed estritas quando PIPELINE_MOCK_MODE=false em FallbackVoiceSynthesizer, PublishingService._build_default_publishers, SupervisionService e build_default_services
+- [Phase 19]: Migration 003 adiciona Asset.status (server_default='active', ix_assets_status), Asset.purged_at e colunas de lease/fencing em SourceVideo mantendo 001/002 imutaveis
+- [Phase 19]: StorageManager.cleanup_old_runs(days_retention=7, db=None) marca assets removidos e orfaos sob base_dir como purged com db.rollback() em falhas
 
 ### Roadmap Evolution
 
@@ -131,9 +138,14 @@ Last activity: 2026-12-02 — Phase 17 execution started
 | 261119-1pv | Enforce strict two-line subtitle limit with width-aware reflow and font fallback | 2026-11-19 | none | complete | .planning/quick/261119-1pv-enforce-strict-two-line-subtitle-limit-w |
 | 261119-r52 | Correção da sincronização do estado GSD (formato numérico no ROADMAP.md) | 2026-11-19 | none | complete | .planning/quick/261119-r52-fix-gsd-state-sync |
 | 261120-2u1 | Validação local de migrações e zero schema drift em PostgreSQL 16 descartável | 2026-11-20 | 318a2cd | complete | .planning/quick/261120-2u1-validate-postgres16-zero-drift |
+| 261202-qct | Fix localhost IPv6 fallback delay and decouple health check in dashboard | 2026-12-02 | e0bf4c0 | complete | [261202-qct-fix-localhost-ipv6-fallback-delay-and-de](./quick/261202-qct-fix-localhost-ipv6-fallback-delay-and-de/) |
 
 ## Session
 
-**Last session:** 2026-12-02T05:10:45.277Z
-**Stopped at:** Phase 17 context gathered
-**Resume file:** .planning/phases/17-hardening-fail-closed-parada-controlada-e-alinhamento-editor/17-CONTEXT.md
+**Last session:** 2026-12-03T02:51:56.699Z
+**Stopped at:** Completed 19-01-PLAN.md
+**Resume file:** None
+
+## Operator Next Steps
+
+- Start the next milestone with /gsd-new-milestone

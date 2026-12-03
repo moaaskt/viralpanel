@@ -4,10 +4,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    database_url: str = "postgresql+psycopg2://viraluser:viralpass@localhost:5432/viralpanel"
-    redis_url: str = "redis://localhost:6379/0"
-    celery_broker_url: str = "redis://localhost:6379/0"
-    celery_result_backend: str = "redis://localhost:6379/0"
+    database_url: str = "postgresql+psycopg2://viraluser:viralpass@127.0.0.1:5432/viralpanel"
+    redis_url: str = "redis://127.0.0.1:6379/0"
+    celery_broker_url: str = "redis://127.0.0.1:6379/0"
+    celery_result_backend: str = "redis://127.0.0.1:6379/0"
     storage_dir: str = "./storage"
     timezone: str = "America/Sao_Paulo"
     log_level: str = "INFO"

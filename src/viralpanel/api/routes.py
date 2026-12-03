@@ -1,8 +1,10 @@
 """REST API Routes for ViralPanel."""
 
 from datetime import datetime, timezone
+import threading
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+import redis
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -16,10 +18,28 @@ from viralpanel.api.schemas import (
     StatsResponse,
     TriggerResponse,
 )
+from viralpanel.config import get_settings
 from viralpanel.database import get_db_session
 from viralpanel.models import Asset, PipelineRun, Publication, Script, SourceVideo
 
 router = APIRouter()
+
+_redis_clients: dict[str, redis.Redis] = {}
+_redis_clients_lock = threading.Lock()
+
+
+def _get_redis_client(redis_url: str) -> redis.Redis:
+    """Return a cached Redis client keyed by URL with explicit timeouts."""
+    with _redis_clients_lock:
+        client = _redis_clients.get(redis_url)
+        if client is None:
+            client = redis.Redis.from_url(
+                redis_url,
+                socket_connect_timeout=1.0,
+                socket_timeout=1.0,
+            )
+            _redis_clients[redis_url] = client
+        return client
 
 
 @router.get("/health", response_model=HealthResponse)
@@ -33,11 +53,8 @@ def get_health(db: Session = Depends(get_db_session)) -> HealthResponse:
 
     redis_status = "connected"
     try:
-        from viralpanel.config import get_settings
-        import redis
         settings = get_settings()
-        r = redis.Redis.from_url(settings.redis_url, socket_timeout=1.0)
-        r.ping()
+        _get_redis_client(settings.redis_url).ping()
     except Exception as exc:
         redis_status = f"error: {exc}"
 

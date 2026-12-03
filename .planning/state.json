@@ -1,28 +1,28 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": "v1.2 — Real Autonomous Pipeline",
+  "milestone": "v1.3 — Autonomous Publishing & Production Hardening",
   "phases": [
     {
-      "number": "16",
-      "name": "Infraestrutura PostgreSQL 16, Redis e Schema",
-      "status": "complete"
+      "number": "19",
+      "name": "Asset Lifecycle, Concorrência e API",
+      "status": "in_progress"
     },
     {
-      "number": "17",
-      "name": "Hardening Fail-Closed, Parada e Editorial ZUNTO!",
+      "number": "20",
+      "name": "Bot Telegram & Publicação Oficial",
       "status": "pending"
     },
     {
-      "number": "18",
-      "name": "Execução Real Discovery-to-Studio e Validação",
+      "number": "21",
+      "name": "Homologação E2E Supervisionada",
       "status": "pending"
     }
   ],
   "next": {
     "command": "/gsd-progress --next",
     "label": "Advance to the next step",
-    "reason": "Phase 2 of 3 · 33% · executing"
+    "reason": "Phase 1 of 3 · 0% · executing"
   },
-  "updated_at": "2026-12-02T05:33:04.227Z"
+  "updated_at": "2026-12-03T02:51:54.978Z"
 }

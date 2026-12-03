@@ -3,6 +3,12 @@ from sqlalchemy.orm import Session
 
 from viralpanel.media.downloader import MediaDownloader
 from viralpanel.media.transcriber import AudioTranscriber, MockTranscriber
+from viralpanel.media.visual_gate import (
+    SourceVisualQualityError,
+    SourceVisualQualityGate,
+    VisualGateTechnicalError,
+    cleanup_media_files,
+)
 from viralpanel.models import Asset, Script, SourceVideo
 from viralpanel.scripting.gemini import ScriptWriter
 
@@ -24,17 +30,38 @@ class ScriptingService:
         transcriber: AudioTranscriber,
         writer: ScriptWriter,
         min_speech_words: int = MIN_SPEECH_WORDS,
+        visual_gate: SourceVisualQualityGate | None = None,
     ):
         self.downloader = downloader
         self.transcriber = transcriber
         self.writer = writer
         self.min_speech_words = min_speech_words
+        self.visual_gate = visual_gate or SourceVisualQualityGate()
 
     def process(self, db: Session, run_id: str, source: SourceVideo) -> Script:
         source.status = "analyzing"
         db.commit()
         try:
             video, audio = self.downloader.fetch(run_id, source.url)
+            gate_result = self.visual_gate.evaluate(video)
+            if gate_result.error:
+                raise VisualGateTechnicalError(gate_result.error)
+            if not gate_result.approved:
+                reason = gate_result.reason or "visual_quality_rejected"
+                source.status = f"skipped_{reason}"
+                existing_metrics = dict(source.metrics) if isinstance(source.metrics, dict) else {}
+                existing_metrics["visual_quality_gate"] = {
+                    "checked_at": gate_result.checked_at,
+                    "reason": reason,
+                    "metrics": gate_result.metrics,
+                }
+                source.metrics = existing_metrics
+                db.commit()
+                cleanup_report = cleanup_media_files([p for p in (video, audio) if p.exists()])
+                if cleanup_report["errors"]:
+                    logger.warning("Partial media cleanup errors for %s: %s", source.url, cleanup_report["errors"])
+                raise SourceVisualQualityError(reason)
+
             transcription = self.transcriber.transcribe(audio)
 
             # Portão Pós-Whisper: exige ao menos N palavras reais faladas (exceto se for MockTranscriber)
@@ -89,7 +116,7 @@ class ScriptingService:
             db.commit()
             db.refresh(script)
             return script
-        except InsufficientSpeechError:
+        except (InsufficientSpeechError, SourceVisualQualityError, VisualGateTechnicalError):
             raise
         except Exception:
             db.rollback()

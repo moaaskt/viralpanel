@@ -25,22 +25,24 @@ def test_platform_credentials_detection():
 def test_metadata_generator_for_all_platforms():
     generator = MetadataGenerator()
     script = Script(
-        hook="Você não precisa de mais motivação, precisa de foco.",
-        script_text="Você não precisa de mais motivação, precisa de foco. Cinco minutos por dia transformam qualquer rotina.",
+        hook="Você não sabia. Agora sabe: o universo expande mais rápido do que a luz.",
+        script_text="Você não sabia. Agora sabe: o universo expande mais rápido do que a luz.",
     )
 
     # TikTok
     meta_tt = generator.generate(script, "tiktok")
     assert meta_tt.platform == "tiktok"
-    assert "Você não precisa" in meta_tt.title
+    assert "Você não sabia" in meta_tt.title
     assert "#fyp" in meta_tt.formatted_caption
-    assert "desenvolvimentopessoal" in meta_tt.hashtags
+    assert "curiosidades" in meta_tt.hashtags
+    assert "desenvolvimentopessoal" not in meta_tt.hashtags
 
     # Instagram
     meta_ig = generator.generate(script, "instagram")
     assert meta_ig.platform == "instagram"
     assert "#reels" in meta_ig.formatted_caption
-    assert "Siga para mais" in meta_ig.formatted_caption
+    assert "curiosidadesbrasil" in meta_ig.hashtags
+    assert "Siga para mais curiosidades e descobertas." in meta_ig.formatted_caption
 
     # YouTube Shorts
     meta_yt = generator.generate(script, "youtube")
@@ -48,4 +50,5 @@ def test_metadata_generator_for_all_platforms():
     assert meta_yt.title.endswith("#Shorts")
     assert len(meta_yt.title) <= 100
     assert "#Shorts" in meta_yt.formatted_caption
+    assert "novas descobertas diárias" in meta_yt.description
 

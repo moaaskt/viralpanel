@@ -1,9 +1,9 @@
 ---
 phase: "17"
 slug: "hardening-fail-closed-parada-controlada-e-alinhamento-editor"
-status: draft
-nyquist_compliant: false
-wave_0_complete: false
+status: validated
+nyquist_compliant: true
+wave_0_complete: true
 created: "2026-12-02"
 ---
 
@@ -51,8 +51,8 @@ created: "2026-12-02"
 
 ## Wave 0 Requirements
 
-- [ ] `tests/test_cli.py` — cobertura do subcomando `run-pipeline --stop-after production` e propagação de argumentos
-- [ ] `tests/test_phase17_fail_closed.py` — matriz de testes de falha (`FallbackScriptWriter`, `SupervisionService`, `PublishingService`, `FallbackVoiceSynthesizer`, bloqueio de mocks e parada controlada)
+- [x] `tests/test_cli.py` — cobertura do subcomando `run-pipeline --stop-after production` e propagação de argumentos
+- [x] `tests/test_phase17_fail_closed.py` — matriz de testes de falha (`FallbackScriptWriter`, `SupervisionService`, `PublishingService`, `FallbackVoiceSynthesizer`, bloqueio de mocks e parada controlada)
 
 ---
 

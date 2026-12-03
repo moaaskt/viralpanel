@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import {
   Film,
   ExternalLink,
@@ -41,9 +41,9 @@ import {
   fetchHealth,
   fetchVideos,
   fetchScripts,
-  HealthResponse,
-  SourceVideo,
-  Script,
+  type HealthResponse,
+  type SourceVideo,
+  type Script,
 } from '@/services/api'
 
 function formatNumber(num?: number | string) {
@@ -59,6 +59,7 @@ export function VideosPage() {
   const [health, setHealth] = useState<HealthResponse | null>(null)
   const [videos, setVideos] = useState<SourceVideo[]>([])
   const [loading, setLoading] = useState(false)
+  const hasLoadedRef = useRef(false)
 
   // Script dialog state
   const [selectedVideo, setSelectedVideo] = useState<SourceVideo | null>(null)
@@ -67,27 +68,42 @@ export function VideosPage() {
   const [dialogOpen, setDialogOpen] = useState(false)
   const [copied, setCopied] = useState(false)
 
-  const loadData = useCallback(async () => {
+  const loadHealth = useCallback(async () => {
     try {
-      setLoading(true)
-      const [hData, vData] = await Promise.all([
-        fetchHealth(),
-        fetchVideos(50),
-      ])
+      const hData = await fetchHealth()
       setHealth(hData)
+    } catch {
+      // Health indicator updates independently without blocking primary data
+    }
+  }, [])
+
+  const loadData = useCallback(async (silent = false) => {
+    const showLoading = !silent || !hasLoadedRef.current
+    try {
+      if (showLoading) setLoading(true)
+      const vData = await fetchVideos(50)
       setVideos(vData)
-    } catch (err: any) {
+      hasLoadedRef.current = true
+    } catch (err: unknown) {
       toast.error('Erro ao carregar vídeos minerados', {
-        description: err.message,
+        description: err instanceof Error ? err.message : undefined,
       })
     } finally {
-      setLoading(false)
+      if (showLoading) setLoading(false)
     }
   }, [])
 
   useEffect(() => {
-    loadData()
-  }, [loadData])
+    let active = true
+    void Promise.resolve().then(() => {
+      if (!active) return
+      void loadData(false)
+      void loadHealth()
+    })
+    return () => {
+      active = false
+    }
+  }, [loadData, loadHealth])
 
   const handleOpenScript = async (video: SourceVideo) => {
     setSelectedVideo(video)
@@ -109,9 +125,9 @@ export function VideosPage() {
           created_at: new Date().toISOString(),
         })
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       toast.error('Erro ao buscar roteiro', {
-        description: err.message,
+        description: err instanceof Error ? err.message : undefined,
       })
     } finally {
       setScriptLoading(false)
@@ -133,7 +149,10 @@ export function VideosPage() {
         subtitle='Vídeos virais coletados do TikTok e roteiros gerados via Gemini 2.5 Flash'
         health={health}
         isLoading={loading}
-        onRefresh={loadData}
+        onRefresh={() => {
+          void loadData(false)
+          void loadHealth()
+        }}
       />
 
       <Main className='flex flex-col gap-6 p-4 sm:p-6 lg:p-8 max-w-[1600px] mx-auto w-full'>

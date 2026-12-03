@@ -17,10 +17,19 @@ from viralpanel.scripting.gemini import (
     GeneratedScriptSchema,
     GroqScriptWriter,
     MockGeminiScriptWriter,
+    PERSONA,
+    PROMPT_TEMPLATE,
     ScriptWriter,
 )
 from viralpanel.scripting.service import InsufficientSpeechError, ScriptingService
 from viralpanel.storage import StorageManager
+
+
+def test_zunto_persona_and_prompt_alignment():
+    assert "Você não sabia. Agora sabe." in PERSONA
+    assert "curiosidades, ciência, tecnologia, descobertas e mistérios" in PERSONA
+    assert "desenvolvimento pessoal" not in PERSONA.lower()
+    assert "descoberta" in PROMPT_TEMPLATE.lower()
 
 
 def test_gemini_writer_loads_api_key_from_settings(monkeypatch):

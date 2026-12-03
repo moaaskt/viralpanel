@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import {
   Share2,
   ExternalLink,
@@ -30,8 +30,8 @@ import {
 import {
   fetchHealth,
   fetchPublications,
-  HealthResponse,
-  Publication,
+  type HealthResponse,
+  type Publication,
 } from '@/services/api'
 
 function InstagramIcon(props: React.SVGProps<SVGSVGElement>) {
@@ -57,28 +57,44 @@ export function PublicationsPage() {
   const [health, setHealth] = useState<HealthResponse | null>(null)
   const [publications, setPublications] = useState<Publication[]>([])
   const [loading, setLoading] = useState(false)
+  const hasLoadedRef = useRef(false)
 
-  const loadData = useCallback(async () => {
+  const loadHealth = useCallback(async () => {
     try {
-      setLoading(true)
-      const [hData, pData] = await Promise.all([
-        fetchHealth(),
-        fetchPublications(50),
-      ])
+      const hData = await fetchHealth()
       setHealth(hData)
+    } catch {
+      // Health indicator updates independently without blocking primary data
+    }
+  }, [])
+
+  const loadData = useCallback(async (silent = false) => {
+    const showLoading = !silent || !hasLoadedRef.current
+    try {
+      if (showLoading) setLoading(true)
+      const pData = await fetchPublications(50)
       setPublications(pData)
-    } catch (err: any) {
+      hasLoadedRef.current = true
+    } catch (err: unknown) {
       toast.error('Erro ao carregar publicações', {
-        description: err.message,
+        description: err instanceof Error ? err.message : undefined,
       })
     } finally {
-      setLoading(false)
+      if (showLoading) setLoading(false)
     }
   }, [])
 
   useEffect(() => {
-    loadData()
-  }, [loadData])
+    let active = true
+    void Promise.resolve().then(() => {
+      if (!active) return
+      void loadData(false)
+      void loadHealth()
+    })
+    return () => {
+      active = false
+    }
+  }, [loadData, loadHealth])
 
   // Solid, non-neon badge colors
   const getPlatformBadge = (platform: string) => {
@@ -152,7 +168,10 @@ export function PublicationsPage() {
         subtitle='Histórico e agendamento de postagens em TikTok, Instagram Reels e YouTube Shorts'
         health={health}
         isLoading={loading}
-        onRefresh={loadData}
+        onRefresh={() => {
+          void loadData(false)
+          void loadHealth()
+        }}
       />
 
       <Main className='flex flex-col gap-6 p-4 sm:p-6 lg:p-8 max-w-[1600px] mx-auto w-full'>
