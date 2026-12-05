@@ -2,6 +2,7 @@ import logging
 import time
 from datetime import date
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from viralpanel.celery_app import celery_app
@@ -12,7 +13,7 @@ from viralpanel.discovery.tiktok import MockDiscoveryScraper, TikTokDiscoveryScr
 from viralpanel.idempotency import IdempotencyManager
 from viralpanel.media.downloader import MediaDownloader, MockMediaDownloader
 from viralpanel.media.transcriber import MockTranscriber, WhisperTranscriber
-from viralpanel.models import PipelineRun
+from viralpanel.models import PipelineRun, Script, SourceVideo
 from viralpanel.publishing.base import MockPublisher
 from viralpanel.publishing.service import PublishingService
 from viralpanel.media.visual_gate import SourceVisualQualityError
@@ -127,78 +128,114 @@ def _run_pipeline(
     if supervision_service:
         supervision_service.notifier.notify_pipeline_started(run.id, summary.get("run_date", ""))
 
-    run.stage = "discovery"
-    db.commit()
-    candidates, best = discovery_service.run_discovery_cycle(db=db)
-    summary.update(
-        collected_count=len(candidates),
-        selected_video_id=best.id if best else None,
-        selected_video_url=best.url if best else None,
-        selected_video_score=best.score if best else None,
-    )
-    if supervision_service:
-        supervision_service.notifier.notify_stage_completed(
-            run.id,
-            "discovery",
-            {"collected": len(candidates), "selected_score": best.score if best else None},
+    resumed_candidate = db.scalar(
+        select(SourceVideo)
+        .where(
+            SourceVideo.claimed_run_id == run.id,
+            SourceVideo.status.in_(("analyzing", "scripted")),
         )
+        .order_by(SourceVideo.score.desc())
+        .limit(1)
+    )
+
+    if resumed_candidate is not None:
+        best = discovery_service.renew_lease_fenced(
+            db=db,
+            source_id=resumed_candidate.id,
+            expected_token=resumed_candidate.reservation_token,
+            run_id=run.id,
+        )
+        candidates = [best]
+        summary.update(
+            selected_video_id=best.id,
+            selected_video_url=best.url,
+            selected_video_score=best.score,
+            resumed_from_status=best.status,
+        )
+    else:
+        run.stage = "discovery"
+        db.commit()
+        candidates, best = discovery_service.run_discovery_cycle(db=db, run_id=run.id)
+        summary.update(
+            collected_count=len(candidates),
+            selected_video_id=best.id if best else None,
+            selected_video_url=best.url if best else None,
+            selected_video_score=best.score if best else None,
+        )
+        if supervision_service:
+            supervision_service.notifier.notify_stage_completed(
+                run.id,
+                "discovery",
+                {"collected": len(candidates), "selected_score": best.score if best else None},
+            )
 
     if best is None or scripting_service is None:
         return summary
 
-    run.stage = "scripting"
-    db.commit()
-
     script = None
-    selected_candidate = best
-    skipped_urls: list[str] = []
-    max_candidate_attempts = 15
-
-    for attempt in range(1, max_candidate_attempts + 1):
-        if selected_candidate is None:
-            break
-        try:
-            script = scripting_service.process(db=db, run_id=run.id, source=selected_candidate)
-            best = selected_candidate
-            summary.update(
-                selected_video_id=best.id,
-                selected_video_url=best.url,
-                selected_video_score=best.score,
-                candidate_attempts=attempt,
-            )
-            break
-        except SourceVisualQualityError as exc:
-            logger.warning("Tentativa %d/%d rejeitada (triagem visual: %s)", attempt, max_candidate_attempts, exc)
-            skipped_urls.append(selected_candidate.url)
-            selected_candidate = discovery_service.select_best_candidate(db=db)
-        except InsufficientSpeechError as exc:
-            logger.warning("Tentativa %d/%d rejeitada (sem fala suficiente): %s", attempt, max_candidate_attempts, exc)
-            skipped_urls.append(selected_candidate.url)
-            selected_candidate = discovery_service.select_best_candidate(db=db)
-        except Exception as exc:
-            logger.warning(
-                "Tentativa %d/%d falhou no vídeo %s: %s. Tentando próximo candidato...",
-                attempt,
-                max_candidate_attempts,
-                selected_candidate.url,
-                exc,
-            )
-            skipped_urls.append(selected_candidate.url)
-            selected_candidate = discovery_service.select_best_candidate(db=db)
-
-    if skipped_urls:
-        summary["skipped_candidates"] = skipped_urls
+    if resumed_candidate is not None and best.status == "scripted":
+        script = db.scalar(
+            select(Script)
+            .where(Script.source_video_id == best.id)
+            .order_by(Script.version.desc())
+            .limit(1)
+        )
 
     if script is None:
-        raise RuntimeError(
-            f"Nenhum candidato válido pôde ser roteirizado após {len(skipped_urls)} tentativas (rejeitados: {skipped_urls})"
-        )
+        run.stage = "scripting"
+        db.commit()
 
-    summary.update(script_id=script.id, script_hook=script.hook)
-    if supervision_service:
-        supervision_service.notifier.notify_stage_completed(
-            run.id, "scripting", {"script_id": script.id, "hook": script.hook}
-        )
+        selected_candidate = best
+        skipped_urls: list[str] = []
+        max_candidate_attempts = 15
+
+        for attempt in range(1, max_candidate_attempts + 1):
+            if selected_candidate is None:
+                break
+            try:
+                script = scripting_service.process(db=db, run_id=run.id, source=selected_candidate)
+                best = selected_candidate
+                summary.update(
+                    selected_video_id=best.id,
+                    selected_video_url=best.url,
+                    selected_video_score=best.score,
+                    candidate_attempts=attempt,
+                )
+                break
+            except SourceVisualQualityError as exc:
+                logger.warning("Tentativa %d/%d rejeitada (triagem visual: %s)", attempt, max_candidate_attempts, exc)
+                skipped_urls.append(selected_candidate.url)
+                selected_candidate = discovery_service.select_best_candidate(db=db, run_id=run.id)
+            except InsufficientSpeechError as exc:
+                logger.warning("Tentativa %d/%d rejeitada (sem fala suficiente): %s", attempt, max_candidate_attempts, exc)
+                skipped_urls.append(selected_candidate.url)
+                selected_candidate = discovery_service.select_best_candidate(db=db, run_id=run.id)
+            except Exception as exc:
+                logger.warning(
+                    "Tentativa %d/%d falhou no vídeo %s: %s. Tentando próximo candidato...",
+                    attempt,
+                    max_candidate_attempts,
+                    selected_candidate.url,
+                    exc,
+                )
+                skipped_urls.append(selected_candidate.url)
+                selected_candidate = discovery_service.select_best_candidate(db=db, run_id=run.id)
+
+        if skipped_urls:
+            summary["skipped_candidates"] = skipped_urls
+
+        if script is None:
+            raise RuntimeError(
+                f"Nenhum candidato válido pôde ser roteirizado após {len(skipped_urls)} tentativas (rejeitados: {skipped_urls})"
+            )
+
+        summary.update(script_id=script.id, script_hook=script.hook)
+        if supervision_service:
+            supervision_service.notifier.notify_stage_completed(
+                run.id, "scripting", {"script_id": script.id, "hook": script.hook}
+            )
+    else:
+        summary.update(script_id=script.id, script_hook=script.hook)
 
     if studio_service is None:
         return summary
@@ -273,6 +310,7 @@ def trigger_daily_pipeline(
     supervision_service: SupervisionService | None = None,
     publishing_service: PublishingService | None = None,
     stop_after: str | None = None,
+    existing_run_id: str | None = None,
 ):
     if stop_after is not None and stop_after != "production":
         raise ValueError(f"Unsupported stop_after stage: {stop_after}")
@@ -303,12 +341,36 @@ def trigger_daily_pipeline(
     factory = session_factory or SessionLocal
     start = time.monotonic()
     with factory() as db:
-        init_meta = {"run_date": run_date}
-        if stop_after is not None:
-            init_meta["stop_after"] = stop_after
-        run = PipelineRun(stage="init", status="running", run_metadata=init_meta)
-        db.add(run)
-        db.commit()
+        req_id = getattr(getattr(self, "request", None), "id", None)
+        retries = getattr(getattr(self, "request", None), "retries", 0) or 0
+        run: PipelineRun | None = None
+        if existing_run_id:
+            run = db.get(PipelineRun, existing_run_id)
+        elif retries > 0 and req_id:
+            failed_runs = db.scalars(
+                select(PipelineRun)
+                .where(PipelineRun.status == "failed")
+                .order_by(PipelineRun.started_at.desc())
+            ).all()
+            for candidate_run in failed_runs:
+                if (candidate_run.run_metadata or {}).get("celery_task_id") == req_id:
+                    run = candidate_run
+                    break
+
+        if run is not None:
+            run.status = "running"
+            run.error_message = None
+            db.commit()
+        else:
+            init_meta = {"run_date": run_date}
+            if stop_after is not None:
+                init_meta["stop_after"] = stop_after
+            if req_id:
+                init_meta["celery_task_id"] = req_id
+            run = PipelineRun(stage="init", status="running", run_metadata=init_meta)
+            db.add(run)
+            db.commit()
+
         try:
             run.run_metadata = _run_pipeline(
                 run,
@@ -320,7 +382,7 @@ def trigger_daily_pipeline(
                 publishing_service,
                 stop_after=stop_after,
             )
-            run.status = "success"
+            run.status = "completed"
         except Exception as exc:
             db.rollback()
             run.status = "failed"

@@ -45,7 +45,7 @@ def test_task_records_run_and_is_idempotent(tmp_path):
     r1 = trigger_daily_pipeline.apply(args=["2026-01-01"], kwargs=kw).get()
     r2 = trigger_daily_pipeline.apply(args=["2026-01-01"], kwargs=kw).get()
 
-    assert r1["status"] == "success"
+    assert r1["status"] == "completed"
     assert r1["selected_video_id"] and r1["script_id"] and r1["final_asset_id"]
     assert r1["approval_status"] in ("awaiting_approval", "approved")
     assert r2["status"] == "skipped"
@@ -88,7 +88,7 @@ def test_task_falls_back_to_next_candidate_on_insufficient_speech(tmp_path):
     }
 
     res = trigger_daily_pipeline.apply(args=["2026-01-02"], kwargs=kw).get()
-    assert res["status"] == "success"
+    assert res["status"] == "completed"
     assert calls["count"] == 2
     with factory() as s:
         skipped = s.scalars(select(SourceVideo).where(SourceVideo.status == "skipped_no_speech")).all()
@@ -172,7 +172,7 @@ def test_trigger_daily_pipeline_stop_after_production_ends_at_studio(tmp_path):
         },
     ).get()
 
-    assert res["status"] == "success"
+    assert res["status"] == "completed"
     assert res["final_asset_id"] is not None
     assert res["approval_status"] is None
     assert res["published_count"] == 0
@@ -181,7 +181,7 @@ def test_trigger_daily_pipeline_stop_after_production_ends_at_studio(tmp_path):
         run = db.get(PipelineRun, res["run_id"])
         assert run is not None
         assert run.stage == "production"
-        assert run.status == "success"
+        assert run.status == "completed"
         src_video = db.get(SourceVideo, res["selected_video_id"])
         assert src_video is not None
         assert src_video.status == "produced"
@@ -279,7 +279,7 @@ def test_pipeline_skips_visual_rejected_candidate_and_advances(tmp_path) -> None
         },
     ).get()
 
-    assert res["status"] == "success"
+    assert res["status"] == "completed"
 
     # 1st candidate temporary files were cleaned up
     bad_video, bad_audio = created_files[0][1], created_files[0][2]
@@ -298,6 +298,194 @@ def test_pipeline_skips_visual_rejected_candidate_and_advances(tmp_path) -> None
         assert bad_src.status == "skipped_hard_subs"
         assert bad_src.metrics["visual_quality_gate"]["reason"] == "hard_subs"
         assert bad_src.metrics["visual_quality_gate"]["metrics"]["subtitle_ratio"] == 0.75
+
+
+def test_trigger_daily_pipeline_retry_resumes_analyzing_candidate_by_run_id(tmp_path):
+    from datetime import datetime, timedelta, timezone
+
+    eng = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(eng)
+    factory = sessionmaker(bind=eng, expire_on_commit=False)
+    locker = IdempotencyManager(client=fakeredis.FakeRedis())
+
+    discovery, scripting, studio, _, _ = build_default_services(mock=True, stop_after="production")
+    storage = StorageManager(tmp_path)
+    scripting.downloader.storage = storage
+    studio.storage = storage
+
+    now = datetime.now(timezone.utc)
+    with factory() as db:
+        failed_run = PipelineRun(
+            id="run-resume-analyzing",
+            stage="scripting",
+            status="failed",
+            run_metadata={"run_date": "2026-01-10"},
+        )
+        claimed_sv = SourceVideo(
+            url="https://www.tiktok.com/@resume/video/1",
+            author="resume",
+            score=50.0,
+            status="analyzing",
+            reservation_token="tok-analyzing-1",
+            lease_expires_at=now + timedelta(minutes=10),
+            claimed_run_id="run-resume-analyzing",
+        )
+        higher_pending = SourceVideo(
+            url="https://www.tiktok.com/@other/video/2",
+            author="other",
+            score=9999.0,
+            status="pending",
+        )
+        db.add_all([failed_run, claimed_sv, higher_pending])
+        db.commit()
+        claimed_id = claimed_sv.id
+        other_id = higher_pending.id
+
+    res = trigger_daily_pipeline.apply(
+        args=["2026-01-10"],
+        kwargs={
+            "session_factory": factory,
+            "locker": locker,
+            "discovery_service": discovery,
+            "scripting_service": scripting,
+            "studio_service": studio,
+            "stop_after": "production",
+            "existing_run_id": "run-resume-analyzing",
+        },
+    ).get()
+
+    assert res["status"] == "completed"
+    assert res["run_id"] == "run-resume-analyzing"
+    assert res["selected_video_id"] == claimed_id
+    with factory() as db:
+        assert db.get(SourceVideo, claimed_id).status == "produced"
+        assert db.get(SourceVideo, other_id).status == "pending"
+
+
+def test_trigger_daily_pipeline_retry_resumes_scripted_candidate_without_re_scripting(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from viralpanel.models import Script
+
+    eng = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(eng)
+    factory = sessionmaker(bind=eng, expire_on_commit=False)
+    locker = IdempotencyManager(client=fakeredis.FakeRedis())
+
+    discovery, scripting, studio, _, _ = build_default_services(mock=True, stop_after="production")
+    storage = StorageManager(tmp_path)
+    studio.storage = storage
+
+    def forbid_scripting(*args, **kwargs):
+        raise AssertionError("ScriptingService.process must not be called when resuming scripted candidate")
+
+    scripting.process = forbid_scripting
+
+    now = datetime.now(timezone.utc)
+    with factory() as db:
+        failed_run = PipelineRun(
+            id="run-resume-scripted",
+            stage="production",
+            status="failed",
+            run_metadata={"run_date": "2026-01-11"},
+        )
+        sv = SourceVideo(
+            url="https://www.tiktok.com/@resume/video/scripted",
+            author="resume",
+            score=85.0,
+            status="scripted",
+            reservation_token="tok-scripted-1",
+            lease_expires_at=now + timedelta(minutes=10),
+            claimed_run_id="run-resume-scripted",
+        )
+        db.add_all([failed_run, sv])
+        db.flush()
+        existing_script = Script(
+            source_video_id=sv.id,
+            hook="Hook retomado",
+            script_text="Texto retomado para produção no Studio.",
+            version=1,
+        )
+        db.add(existing_script)
+        db.commit()
+        script_id = existing_script.id
+        sv_id = sv.id
+
+    res = trigger_daily_pipeline.apply(
+        args=["2026-01-11"],
+        kwargs={
+            "session_factory": factory,
+            "locker": locker,
+            "discovery_service": discovery,
+            "scripting_service": scripting,
+            "studio_service": studio,
+            "stop_after": "production",
+            "existing_run_id": "run-resume-scripted",
+        },
+    ).get()
+
+    assert res["status"] == "completed"
+    assert res["run_id"] == "run-resume-scripted"
+    assert res["selected_video_id"] == sv_id
+    assert res["script_id"] == script_id
+    assert res["final_asset_id"] is not None
+    with factory() as db:
+        assert db.get(SourceVideo, sv_id).status == "produced"
+
+
+def test_fencing_blocks_stale_worker_in_scripting_service(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from viralpanel.discovery.service import StaleReservationError
+
+    eng = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(eng)
+    factory = sessionmaker(bind=eng, expire_on_commit=False)
+
+    discovery, scripting, _, _, _ = build_default_services(mock=True, stop_after="production")
+    scripting.downloader.storage = StorageManager(tmp_path)
+
+    now = datetime.now(timezone.utc)
+    with factory() as setup_db:
+        sv = SourceVideo(
+            url="https://www.tiktok.com/@fencing/video/worker-race",
+            author="fencing",
+            score=95.0,
+            status="pending",
+        )
+        setup_db.add(sv)
+        setup_db.commit()
+        sv_id = sv.id
+
+    db1 = factory()
+    try:
+        worker1_claim = discovery.select_best_candidate(db1, lease_seconds=60, run_id="run-w1")
+        assert worker1_claim is not None
+        stale_token = worker1_claim.reservation_token
+
+        # Simula expiração e tomada da reserva pelo worker 2 em outra sessão
+        with factory() as db2:
+            expired_row = db2.get(SourceVideo, sv_id)
+            assert expired_row is not None
+            expired_row.lease_expires_at = now - timedelta(seconds=5)
+            db2.commit()
+
+            worker2_claim = discovery.select_best_candidate(db2, lease_seconds=60, run_id="run-w2")
+            assert worker2_claim is not None
+            assert worker2_claim.reservation_token != stale_token
+            fresh_token = worker2_claim.reservation_token
+
+        # Worker 1 ainda mantém o objeto worker1_claim com stale_token em memória
+        assert worker1_claim.reservation_token == stale_token
+        with pytest.raises(StaleReservationError):
+            scripting.process(db1, run_id="run-w1", source=worker1_claim)
+    finally:
+        db1.close()
+
+    with factory() as verify_db:
+        current = verify_db.get(SourceVideo, sv_id)
+        assert current is not None
+        assert current.status == "analyzing"
+        assert current.reservation_token == fresh_token
+        assert current.claimed_run_id == "run-w2"
 
 
 

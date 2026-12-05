@@ -50,7 +50,11 @@ class SupervisionService:
             run.run_metadata = meta
             if final_asset.script and final_asset.script.source_video:
                 final_asset.script.source_video.status = "approved"
-            db.commit()
+            try:
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise
             self.notifier.notify_stage_completed(
                 run.id, "supervision", {"mode": "auto", "approval_status": "approved"}
             )
@@ -67,7 +71,11 @@ class SupervisionService:
         run.run_metadata = meta
         if final_asset.script and final_asset.script.source_video:
             final_asset.script.source_video.status = "awaiting_approval"
-        db.commit()
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
         return "awaiting_approval"
 
     def process_callback(
@@ -95,16 +103,22 @@ class SupervisionService:
             if asset and asset.script and asset.script.source_video:
                 asset.script.source_video.status = new_status
 
-        db.commit()
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
 
         if callback_query_id:
             label = "Vídeo aprovado para publicação! ✅" if new_status == "approved" else "Vídeo rejeitado. ❌"
             self.client.answer_callback_query(callback_query_id, text=label)
 
         if new_status == "approved" and publishing_service and asset and asset.script:
-            publishing_service.publish_asset(db=db, asset=asset, script=asset.script)
+            try:
+                publishing_service.publish_asset(db=db, asset=asset, script=asset.script)
+            except Exception:
+                db.rollback()
+                raise
 
         self.notifier.notify_stage_completed(run_id, "supervision_decision", {"decision": new_status})
         return new_status
-
-

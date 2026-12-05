@@ -5,6 +5,7 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 
 from viralpanel.branding import SafeZones9x16
+from viralpanel.discovery.service import fenced_update_source_in_tx
 from viralpanel.models import Asset, Script
 from viralpanel.storage import StorageManager
 from viralpanel.studio.avatar import AvatarConfig, BaseAvatarAnimator
@@ -160,7 +161,14 @@ class StudioService:
             )
             db.add(final_asset)
             if script.source_video is not None:
-                script.source_video.status = "produced"
+                fenced_update_source_in_tx(
+                    db,
+                    script.source_video,
+                    script.source_video.reservation_token,
+                    status="produced",
+                    reservation_token=None,
+                    lease_expires_at=None,
+                )
             db.commit()
             db.refresh(final_asset)
             return final_asset

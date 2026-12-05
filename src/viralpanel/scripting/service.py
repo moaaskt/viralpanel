@@ -1,6 +1,7 @@
 import logging
 from sqlalchemy.orm import Session
 
+from viralpanel.discovery.service import StaleReservationError, fenced_update_source_in_tx
 from viralpanel.media.downloader import MediaDownloader
 from viralpanel.media.transcriber import AudioTranscriber, MockTranscriber
 from viralpanel.media.visual_gate import (
@@ -39,7 +40,8 @@ class ScriptingService:
         self.visual_gate = visual_gate or SourceVisualQualityGate()
 
     def process(self, db: Session, run_id: str, source: SourceVideo) -> Script:
-        source.status = "analyzing"
+        expected_token = source.reservation_token
+        fenced_update_source_in_tx(db, source, expected_token, status="analyzing")
         db.commit()
         try:
             video, audio = self.downloader.fetch(run_id, source.url)
@@ -48,14 +50,21 @@ class ScriptingService:
                 raise VisualGateTechnicalError(gate_result.error)
             if not gate_result.approved:
                 reason = gate_result.reason or "visual_quality_rejected"
-                source.status = f"skipped_{reason}"
                 existing_metrics = dict(source.metrics) if isinstance(source.metrics, dict) else {}
                 existing_metrics["visual_quality_gate"] = {
                     "checked_at": gate_result.checked_at,
                     "reason": reason,
                     "metrics": gate_result.metrics,
                 }
-                source.metrics = existing_metrics
+                fenced_update_source_in_tx(
+                    db,
+                    source,
+                    expected_token,
+                    status=f"skipped_{reason}",
+                    metrics=existing_metrics,
+                    reservation_token=None,
+                    lease_expires_at=None,
+                )
                 db.commit()
                 cleanup_report = cleanup_media_files([p for p in (video, audio) if p.exists()])
                 if cleanup_report["errors"]:
@@ -68,7 +77,14 @@ class ScriptingService:
             words = [w for w in transcription.text.strip().split() if w.strip()]
             word_count = len(words)
             if not isinstance(self.transcriber, MockTranscriber) and word_count < self.min_speech_words:
-                source.status = "skipped_no_speech"
+                fenced_update_source_in_tx(
+                    db,
+                    source,
+                    expected_token,
+                    status="skipped_no_speech",
+                    reservation_token=None,
+                    lease_expires_at=None,
+                )
                 db.commit()
                 if video.exists():
                     video.unlink(missing_ok=True)
@@ -112,14 +128,29 @@ class ScriptingService:
             db.add(Asset(script_id=script.id, asset_type="source_video", file_path=str(video)))
             db.add(Asset(script_id=script.id, asset_type="source_audio", file_path=str(audio)))
 
-            source.status = "scripted"
+            fenced_update_source_in_tx(db, source, expected_token, status="scripted")
             db.commit()
             db.refresh(script)
             return script
-        except (InsufficientSpeechError, SourceVisualQualityError, VisualGateTechnicalError):
+        except (
+            InsufficientSpeechError,
+            SourceVisualQualityError,
+            VisualGateTechnicalError,
+            StaleReservationError,
+        ):
             raise
         except Exception:
             db.rollback()
-            source.status = "failed"
-            db.commit()
+            try:
+                fenced_update_source_in_tx(
+                    db,
+                    source,
+                    expected_token,
+                    status="failed",
+                    reservation_token=None,
+                    lease_expires_at=None,
+                )
+                db.commit()
+            except StaleReservationError:
+                pass
             raise

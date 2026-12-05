@@ -257,12 +257,12 @@ def test_stop_after_production_end_to_end_via_run_pipeline_trigger_and_cli(tmp_p
             stop_after="production",
         )
         run_direct.run_metadata = summary
-        run_direct.status = "success"
+        run_direct.status = "completed"
         db.commit()
 
         assert produce_spy["calls"] == 1
         assert run_direct.stage == "production"
-        assert run_direct.status == "success"
+        assert run_direct.status == "completed"
         src_vid = db.get(SourceVideo, summary["selected_video_id"])
         assert src_vid is not None
         assert src_vid.status == "produced"
@@ -290,7 +290,7 @@ def test_stop_after_production_end_to_end_via_run_pipeline_trigger_and_cli(tmp_p
         assert len(runs) == 2
         cli_run = runs[-1]
         assert cli_run.stage == "production"
-        assert cli_run.status == "success"
+        assert cli_run.status == "completed"
         assert cli_run.run_metadata.get("stop_after") == "production"
         assert cli_run.run_metadata.get("approval_status") is None
         cli_video = db.get(SourceVideo, cli_run.run_metadata["selected_video_id"])
