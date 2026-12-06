@@ -15,7 +15,7 @@
 
 ### Phase Overview
 
-- [ ] **Phase 19: Asset Lifecycle (`Migration 003`), Concorrência Multi-Worker e API** — `Asset.status` (`F-08`), padronização `completed` (`F-03`), `FOR UPDATE SKIP LOCKED` (`F-04`), retry recovery (`F-05`) e `metadata_json` na API (`F-09`).
+- [x] **Phase 19: Asset Lifecycle (`Migration 003`), Concorrência Multi-Worker e API** — `Asset.status` (`F-08`), padronização `completed` (`F-03`), `FOR UPDATE SKIP LOCKED` (`F-04`), retry recovery (`F-05`) e `metadata_json` na API (`F-09`). (completed 2026-12-06)
 - [ ] **Phase 20: Bot Telegram Interativo & Publicação Social Oficial** — Receptor interativo de callbacks no Telegram e adaptadores reais TikTok v2, Meta Graph v21.0 e YouTube Data API v3 (`F-02`).
 - [ ] **Phase 21: Homologação E2E Supervisionada (Telegram → Publicação)** — Validação ponta a ponta com aprovação humana no Telegram e publicação real/homologada registrada no PostgreSQL.
 
@@ -27,7 +27,7 @@
 **Goal:** Implementar ciclo de vida de `Asset` (`Asset.status` e `Asset.purged_at` via Migration `003`), padronizar `PipelineRun.status = "completed"`, adicionar seleção atômica multi-worker (`SELECT ... FOR UPDATE SKIP LOCKED`, `reservation_token`, `lease_expires_at`, `claimed_run_id`) e expor `metadata_json` em `ScriptSchema` com limpeza de dead code residual.  
 **Depends on:** Milestone v1.2 concluído  
 **Requirements:** ASSET-01, CORE-01, CORE-02, CORE-03, CORE-04  
-**Plans:** 2/2 plans executed
+**Plans:** 2/2 plans complete
 - [x] 19-01-PLAN.md
 - [x] 19-02-PLAN.md
 
@@ -47,6 +47,6 @@
 
 | Phase | Milestone | Plans Complete | Status | Completed |
 |---|---|---|---|---|
-| 19. Asset Lifecycle, Concorrência e API | v1.3 | 2/2 | In Progress | — |
+| 19. Asset Lifecycle, Concorrência e API | v1.3 | 2/2 | Complete    | 2026-12-06 |
 | 20. Bot Telegram & Publicação Oficial | v1.3 | 0/0 | Not started | — |
 | 21. Homologação E2E Supervisionada | v1.3 | 0/0 | Not started | — |
