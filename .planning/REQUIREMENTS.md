@@ -28,10 +28,10 @@
 | Requirement | Phase | Status |
 |-------------|-------|--------|
 | ASSET-01 | Phase 19 | Complete |
-| CORE-01 | Phase 19 | Pending |
-| CORE-02 | Phase 19 | Pending |
-| CORE-03 | Phase 19 | Pending |
-| CORE-04 | Phase 19 | Pending |
+| CORE-01 | Phase 19 | Complete |
+| CORE-02 | Phase 19 | Complete |
+| CORE-03 | Phase 19 | Complete |
+| CORE-04 | Phase 19 | Complete |
 | PUB-01 | Phase 20 | Pending |
 | PUB-02 | Phase 20 | Pending |
 | PUB-03 | Phase 21 | Pending |
