@@ -6,7 +6,7 @@
     {
       "number": "19",
       "name": "Asset Lifecycle, Concorrência e API",
-      "status": "in_progress"
+      "status": "complete"
     },
     {
       "number": "20",
@@ -21,8 +21,8 @@
   ],
   "next": {
     "command": "/gsd-progress --next",
-    "label": "Advance to the next step",
-    "reason": "Phase 1 of 3 · 0% · executing"
+    "label": "Advance to the next step (plan phase 20)",
+    "reason": "Phase 2 of 3 — needs a plan"
   },
-  "updated_at": "2026-12-03T02:51:54.978Z"
+  "updated_at": "2026-12-06T10:10:58.457Z"
 }
