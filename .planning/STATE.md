@@ -2,18 +2,20 @@
 gsd_state_version: "1.0"
 milestone: v1.3
 milestone_name: Autonomous Publishing & Production Hardening
+current_phase: 21
+current_phase_name: Homologação E2E Supervisionada
 status: Phase 20 complete — ready for Phase 21
-stopped_at: Phase 20 complete
-last_updated: "2026-12-07T17:20:00.000Z"
+stopped_at: Phase 21 context gathered
+last_updated: "2026-12-07T21:11:11.517Z"
 last_activity: 2026-12-07
 last_activity_desc: Phase 20 complete, ready for Phase 21
-state_head: 6c2d087
+state_head: 9421d6134df81597bf5491ba3bec90933c0c0d0d
 progress:
   total_phases: 3
   completed_phases: 2
   total_plans: 4
   completed_plans: 4
-current_phase: 21
+  percent: 67
 ---
 
 # Project State
@@ -46,6 +48,6 @@ Last activity: 2026-12-07 — Phase 20 complete
 
 ## Session
 
-**Last session:** 2026-12-07T17:20:00.000Z
-**Stopped at:** Phase 20 complete
-**Resume file:** None
+**Last session:** 2026-12-07T21:11:11.192Z
+**Stopped at:** Phase 21 context gathered
+**Resume file:** .planning/phases/21-homologa-o-e2e-supervisionada-telegram-publica-o/21-CONTEXT.md
