@@ -1,9 +1,11 @@
 """REST API Routes for ViralPanel."""
 
 from datetime import datetime, timezone
+import hmac
+import json
 import threading
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 import redis
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -20,7 +22,11 @@ from viralpanel.api.schemas import (
 )
 from viralpanel.config import get_settings
 from viralpanel.database import get_db_session
+from viralpanel.idempotency import IdempotencyManager
 from viralpanel.models import Asset, PipelineRun, Publication, Script, SourceVideo
+from viralpanel.publishing.service import PublishingService
+from viralpanel.telegram.client import MockTelegramClient, TelegramClient
+from viralpanel.telegram.service import SupervisionService
 
 router = APIRouter()
 
@@ -40,6 +46,53 @@ def _get_redis_client(redis_url: str) -> redis.Redis:
             )
             _redis_clients[redis_url] = client
         return client
+
+
+class _LazyWebhookPublishingService:
+    """Instancia PublishingService apenas quando um callback aprovado exigir publicação."""
+
+    def __init__(self, notifier):
+        self._notifier = notifier
+        self._instance = None
+
+    def publish_asset(
+        self,
+        db: Session,
+        asset: Asset,
+        script: Script,
+        platforms: list[str] | None = None,
+    ):
+        if self._instance is None:
+            self._instance = PublishingService(notifier=self._notifier)
+        return SupervisionService._dispatch_publish_asset(
+            publishing_service=self._instance,
+            db=db,
+            asset=asset,
+            platforms=platforms,
+        )
+
+
+def _build_webhook_supervision(settings) -> tuple[SupervisionService, object]:
+    if not settings.telegram_chat_id or not str(settings.telegram_chat_id).strip():
+        raise PermissionError("TELEGRAM_CHAT_ID não configurado (fail-closed).")
+
+    locker = IdempotencyManager(client=_get_redis_client(settings.redis_url))
+    if getattr(settings, "pipeline_mock_mode", False):
+        tg_client = MockTelegramClient(default_chat_id=str(settings.telegram_chat_id))
+    else:
+        tg_client = TelegramClient(
+            bot_token=settings.telegram_bot_token,
+            default_chat_id=str(settings.telegram_chat_id),
+        )
+    supervision = SupervisionService(
+        client=tg_client,
+        supervised_mode=getattr(settings, "telegram_supervised_mode", True),
+        authorized_chat_id=str(settings.telegram_chat_id),
+        locker=locker,
+    )
+    publishing = _LazyWebhookPublishingService(notifier=supervision.notifier)
+    return supervision, publishing
+
 
 
 @router.get("/health", response_model=HealthResponse)
@@ -214,3 +267,67 @@ def list_assets(
         stmt = stmt.where(Asset.asset_type == asset_type)
     stmt = stmt.order_by(Asset.created_at.desc()).offset(offset).limit(limit)
     return list(db.scalars(stmt).all())
+
+
+@router.post("/telegram/webhook")
+async def telegram_webhook(
+    request: Request,
+    db: Session = Depends(get_db_session),
+    x_telegram_bot_api_secret_token: Optional[str] = Header(
+        default=None, alias="X-Telegram-Bot-Api-Secret-Token"
+    ),
+) -> dict:
+    """Receive and process interactive Telegram callback updates (fail-closed)."""
+    settings = get_settings()
+    configured_secret = settings.telegram_webhook_secret
+    if not configured_secret or not str(configured_secret).strip():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Telegram webhook secret is not configured (fail-closed).",
+        )
+    if not x_telegram_bot_api_secret_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing X-Telegram-Bot-Api-Secret-Token header.",
+        )
+    if not hmac.compare_digest(
+        str(x_telegram_bot_api_secret_token), str(configured_secret)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid X-Telegram-Bot-Api-Secret-Token header.",
+        )
+
+    raw_body = await request.body()
+    try:
+        payload = json.loads(raw_body.decode("utf-8"))
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid Telegram Update JSON payload.",
+        )
+
+    if not isinstance(payload, dict):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Telegram Update payload must be a JSON object.",
+        )
+
+    try:
+        supervision, publishing = _build_webhook_supervision(settings)
+        return supervision.process_telegram_update(
+            db=db,
+            update=payload,
+            publishing_service=publishing,
+        )
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        )
+
