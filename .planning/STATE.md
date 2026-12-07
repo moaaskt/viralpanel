@@ -5,16 +5,16 @@ milestone_name: Autonomous Publishing & Production Hardening
 current_phase: 20
 current_phase_name: Bot Telegram Interativo & Publicação Social Oficial
 status: executing
-stopped_at: Phase 20 context gathered
-last_updated: "2026-12-07T03:37:00.906Z"
+stopped_at: Completed 20-01-PLAN.md
+last_updated: "2026-12-07T03:53:30.680Z"
 last_activity: 2026-12-07
 last_activity_desc: Phase 20 execution started
-state_head: 49798a410199f8a14f343a80a7ae6bc0bec7dea3
+state_head: 0763f5bb0b55f253d6506ab0606745e89c77d81f
 progress:
   total_phases: 3
   completed_phases: 1
   total_plans: 4
-  completed_plans: 2
+  completed_plans: 3
   percent: 33
 ---
 
@@ -30,8 +30,8 @@ See: [.planning/PROJECT.md](file:///.planning/PROJECT.md) (updated 2026-12-02)
 ## Current Position
 
 Phase: 20 (Bot Telegram Interativo & Publicação Social Oficial) — EXECUTING
-Plan: 1 of 2
-Status: Executing Phase 20
+Plan: 2 of 2
+Status: Ready to execute
 Last activity: 2026-12-07 — Phase 20 execution started
 
 ## Performance Metrics
@@ -62,6 +62,7 @@ Last activity: 2026-12-07 — Phase 20 execution started
 | Phase 17 P01 | 12min | 3 tasks | 10 files |
 | Phase 17 P02 | 3min | 3 tasks | 6 files |
 | Phase 19 P01 | 4min | 2 tasks | 6 files |
+| Phase 20 P01 | 12min | 2 tasks | 10 files |
 
 ## Accumulated Context
 
@@ -115,6 +116,7 @@ Last activity: 2026-12-07 — Phase 20 execution started
 - [Phase 17]: D-04/D-05/D-06: Travas fail-closed estritas quando PIPELINE_MOCK_MODE=false em FallbackVoiceSynthesizer, PublishingService._build_default_publishers, SupervisionService e build_default_services
 - [Phase 19]: Migration 003 adiciona Asset.status (server_default='active', ix_assets_status), Asset.purged_at e colunas de lease/fencing em SourceVideo mantendo 001/002 imutaveis
 - [Phase 19]: StorageManager.cleanup_old_runs(days_retention=7, db=None) marca assets removidos e orfaos sob base_dir como purged com db.rollback() em falhas
+- [Phase 20]: D-01/D-02: Webhook POST /api/telegram/webhook (X-Telegram-Bot-Api-Secret-Token fail-closed antes do parse JSON + TELEGRAM_CHAT_ID) e CLI viralpanel telegram-poll compartilhando SupervisionService.process_telegram_update com lock Redis tg:cb e retencao de 50 callbacks
 
 ### Roadmap Evolution
 
@@ -142,9 +144,9 @@ Last activity: 2026-12-07 — Phase 20 execution started
 
 ## Session
 
-**Last session:** 2026-12-07T03:19:00.526Z
-**Stopped at:** Phase 20 context gathered
-**Resume file:** .planning/phases/20-bot-telegram-interativo-publica-o-social-oficial/20-CONTEXT.md
+**Last session:** 2026-12-07T03:53:30.501Z
+**Stopped at:** Completed 20-01-PLAN.md
+**Resume file:** None
 
 ## Operator Next Steps
 

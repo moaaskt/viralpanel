@@ -48,5 +48,5 @@
 | Phase | Milestone | Plans Complete | Status | Completed |
 |---|---|---|---|---|
 | 19. Asset Lifecycle, Concorrência e API | v1.3 | 2/2 | Complete    | 2026-12-06 |
-| 20. Bot Telegram & Publicação Oficial | v1.3 | 0/0 | Not started | — |
+| 20. Bot Telegram & Publicação Oficial | v1.3 | 1/2 | In Progress | — |
 | 21. Homologação E2E Supervisionada | v1.3 | 0/0 | Not started | — |
