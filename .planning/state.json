@@ -11,7 +11,7 @@
     {
       "number": "20",
       "name": "Bot Telegram & Publicação Oficial",
-      "status": "pending"
+      "status": "complete"
     },
     {
       "number": "21",
@@ -21,8 +21,8 @@
   ],
   "next": {
     "command": "/gsd-progress --next",
-    "label": "Advance to the next step (plan phase 20)",
-    "reason": "Phase 2 of 3 — needs a plan"
+    "label": "Advance to the next step (plan phase 21)",
+    "reason": "Phase 3 of 3 — needs a plan"
   },
-  "updated_at": "2026-12-06T10:10:58.457Z"
+  "updated_at": "2026-12-07T17:20:41.386Z"
 }

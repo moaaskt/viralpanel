@@ -77,6 +77,119 @@ def _cmd_run_pipeline(args: argparse.Namespace) -> int:
     return 0 if result.get("status") in ("completed", "success", "skipped") else 1
 
 
+class _LazyCliPublishingService:
+    """Instancia PublishingService apenas quando um callback aprovado exigir publicação."""
+
+    def __init__(self, notifier):
+        self._notifier = notifier
+        self._instance = None
+
+    def publish_asset(self, db, asset, script, platforms=None):
+        from viralpanel.publishing.service import PublishingService
+        from viralpanel.telegram.service import SupervisionService
+
+        if self._instance is None:
+            self._instance = PublishingService(notifier=self._notifier)
+        return SupervisionService._dispatch_publish_asset(
+            publishing_service=self._instance,
+            db=db,
+            asset=asset,
+            platforms=platforms,
+        )
+
+
+def run_telegram_poll(
+    timeout: int = 30,
+    once: bool = False,
+    initial_offset: int | None = None,
+    max_cycles: int | None = None,
+    client=None,
+    supervision_service=None,
+    publishing_service=None,
+    session_factory=None,
+    locker=None,
+) -> dict:
+    import logging
+
+    from viralpanel.config import get_settings
+    from viralpanel.database import SessionLocal
+    from viralpanel.idempotency import IdempotencyManager
+    from viralpanel.telegram.client import TelegramClient
+    from viralpanel.telegram.service import SupervisionService
+
+    logger = logging.getLogger(__name__)
+    settings = get_settings()
+
+    active_locker = locker or IdempotencyManager()
+    if client is None:
+        client = TelegramClient(
+            bot_token=settings.telegram_bot_token,
+            default_chat_id=settings.telegram_chat_id,
+        )
+    if supervision_service is None:
+        supervision_service = SupervisionService(
+            client=client,
+            authorized_chat_id=settings.telegram_chat_id,
+            locker=active_locker,
+        )
+    if publishing_service is None:
+        publishing_service = _LazyCliPublishingService(notifier=supervision_service.notifier)
+    factory = session_factory or SessionLocal
+
+    offset = initial_offset
+    cycles = 0
+    processed_count = 0
+    limit = 1 if once else max_cycles
+
+    try:
+        while True:
+            updates = client.get_updates(offset=offset, timeout=timeout)
+            cycles += 1
+            for update in updates:
+                uid = update.get("update_id") if isinstance(update, dict) else None
+                if uid is not None:
+                    next_candidate = int(uid) + 1
+                    offset = next_candidate if offset is None else max(offset, next_candidate)
+                try:
+                    with factory() as db:
+                        supervision_service.process_telegram_update(
+                            db=db,
+                            update=update,
+                            publishing_service=publishing_service,
+                            locker=active_locker,
+                        )
+                    processed_count += 1
+                except PermissionError as exc:
+                    logger.warning("Update %s bloqueado por autorização: %s", uid, exc)
+                except ValueError as exc:
+                    logger.warning("Update %s ignorado por formato inválido: %s", uid, exc)
+
+            if limit is not None and cycles >= limit:
+                break
+    except KeyboardInterrupt:
+        pass
+
+    return {
+        "cycles": cycles,
+        "processed": processed_count,
+        "next_offset": offset,
+    }
+
+
+def _cmd_telegram_poll(args: argparse.Namespace) -> int:
+    result = run_telegram_poll(
+        timeout=int(args.timeout),
+        once=bool(args.once),
+        initial_offset=getattr(args, "offset", None),
+        max_cycles=getattr(args, "max_cycles", None),
+    )
+    print(
+        f"Telegram polling finished: cycles={result['cycles']} "
+        f"processed={result['processed']} next_offset={result['next_offset']}"
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="viralpanel", description="ViralPanel CLI")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -136,6 +249,35 @@ def build_parser() -> argparse.ArgumentParser:
         help="Data/chave de execução opcional (formato YYYY-MM-DD ou identificador de run).",
     )
     run_parser.set_defaults(func=_cmd_run_pipeline)
+
+    poll_parser = subparsers.add_parser(
+        "telegram-poll",
+        help="Consome callbacks interativos do Telegram via getUpdates (polling para dev local).",
+    )
+    poll_parser.add_argument(
+        "--timeout",
+        type=int,
+        default=30,
+        help="Timeout de long-polling em segundos para getUpdates (default: 30).",
+    )
+    poll_parser.add_argument(
+        "--once",
+        action="store_true",
+        help="Executa apenas um ciclo de getUpdates e encerra.",
+    )
+    poll_parser.add_argument(
+        "--offset",
+        type=int,
+        default=None,
+        help="Offset inicial opcional para getUpdates.",
+    )
+    poll_parser.add_argument(
+        "--max-cycles",
+        type=int,
+        default=None,
+        help="Limite opcional de ciclos de polling antes de encerrar.",
+    )
+    poll_parser.set_defaults(func=_cmd_telegram_poll)
 
     return parser
 

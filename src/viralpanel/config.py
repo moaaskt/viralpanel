@@ -28,10 +28,12 @@ class Settings(BaseSettings):
     telegram_bot_token: str | None = None
     telegram_chat_id: str | None = None
     telegram_supervised_mode: bool = True
+    telegram_webhook_secret: str | None = None
     tiktok_cookies_path: str | None = None
     tiktok_access_token: str | None = None
     instagram_access_token: str | None = None
     instagram_account_id: str | None = None
+    youtube_client_id: str | None = None
     youtube_client_secret: str | None = None
     youtube_refresh_token: str | None = None
 

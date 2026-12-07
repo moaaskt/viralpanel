@@ -297,3 +297,218 @@ def test_api_health_handles_redis_ping_error_with_cached_client(client):
         )
     finally:
         routes._redis_clients.clear()
+
+
+def _seed_webhook_run(db_session, run_id: str = "run-wh-1") -> tuple[str, str, str]:
+    video = SourceVideo(
+        id=f"sv-{run_id}",
+        platform="tiktok",
+        url=f"https://tiktok.com/@zunto/video/{run_id}",
+        author="@zunto",
+        score=95.0,
+        status="awaiting_approval",
+    )
+    db_session.add(video)
+    db_session.flush()
+
+    script = Script(
+        id=f"sc-{run_id}",
+        source_video_id=video.id,
+        hook="Você sabia disso?",
+        script_text="Texto científico completo.",
+        version=1,
+    )
+    db_session.add(script)
+    db_session.flush()
+
+    asset = Asset(
+        id=f"as-{run_id}",
+        script_id=script.id,
+        asset_type="final_video",
+        file_path="/tmp/final_wh.mp4",
+        duration_seconds=30.0,
+    )
+    db_session.add(asset)
+    db_session.flush()
+
+    run = PipelineRun(
+        id=run_id,
+        stage="supervision",
+        status="running",
+        run_metadata={
+            "final_asset_id": asset.id,
+            "selected_video_id": video.id,
+            "approval_status": "awaiting_approval",
+        },
+    )
+    db_session.add(run)
+    db_session.commit()
+    return run.id, asset.id, video.id
+
+
+def test_telegram_webhook_rejects_unset_missing_or_wrong_secret_before_parsing(client):
+    """Fail-closed 401/403 on unset, missing, or mismatched X-Telegram-Bot-Api-Secret-Token."""
+    # 1. Secret unset in settings -> 403 even if body is invalid JSON
+    unset_settings = Settings(
+        telegram_webhook_secret=None,
+        telegram_chat_id="555111",
+        pipeline_mock_mode=True,
+        _env_file=None,
+    )
+    with patch.object(routes, "get_settings", return_value=unset_settings):
+        res_unset = client.post(
+            "/api/telegram/webhook",
+            content=b"{not-valid-json",
+            headers={"X-Telegram-Bot-Api-Secret-Token": "any-secret"},
+        )
+    assert res_unset.status_code in (401, 403)
+
+    configured_settings = Settings(
+        telegram_webhook_secret="wh-super-secret-123",
+        telegram_chat_id="555111",
+        pipeline_mock_mode=True,
+        _env_file=None,
+    )
+    with patch.object(routes, "get_settings", return_value=configured_settings):
+        # 2. Missing header -> 401 before body parsing
+        res_missing = client.post(
+            "/api/telegram/webhook",
+            content=b"{not-valid-json",
+        )
+        assert res_missing.status_code in (401, 403)
+
+        # 3. Wrong header -> 403 before body parsing
+        res_wrong = client.post(
+            "/api/telegram/webhook",
+            content=b"{not-valid-json",
+            headers={"X-Telegram-Bot-Api-Secret-Token": "wrong-secret"},
+        )
+        assert res_wrong.status_code in (401, 403)
+
+
+def test_telegram_webhook_authorized_unauthorized_chat_idempotent_and_stale(
+    client, db_session
+):
+    """Test authorized 200, unauthorized chat 403, duplicate idempotency, and stale callbacks."""
+    import fakeredis
+
+    run_id, asset_id, video_id = _seed_webhook_run(db_session, run_id="run-wh-auth")
+    fake_redis = fakeredis.FakeRedis()
+    configured_settings = Settings(
+        telegram_webhook_secret="wh-secret-ok",
+        telegram_chat_id="777000",
+        pipeline_mock_mode=True,
+        redis_url="redis://127.0.0.1:6379/0",
+        _env_file=None,
+    )
+    headers = {"X-Telegram-Bot-Api-Secret-Token": "wh-secret-ok"}
+
+    published_events: list[dict] = []
+
+    class StubPubService:
+        def __init__(self, notifier=None):
+            self.notifier = notifier
+
+        def publish_asset(self, db, asset, script, platforms=None):
+            published_events.append({"asset_id": asset.id, "platforms": platforms})
+            return []
+
+    routes._redis_clients.clear()
+    try:
+        with (
+            patch.object(routes, "get_settings", return_value=configured_settings),
+            patch.object(routes, "_get_redis_client", return_value=fake_redis),
+            patch.object(routes, "PublishingService", StubPubService),
+        ):
+            # Unauthorized chat_id -> 403 without mutating DB or publishing
+            res_unauth = client.post(
+                "/api/telegram/webhook",
+                headers=headers,
+                json={
+                    "update_id": 2001,
+                    "callback_query": {
+                        "id": "cb-unauth-1",
+                        "data": f"approve_all:{run_id}",
+                        "message": {"chat": {"id": 999999}},
+                    },
+                },
+            )
+            assert res_unauth.status_code == 403
+            assert published_events == []
+            assert db_session.get(SourceVideo, video_id).status == "awaiting_approval"
+
+            # Authorized granular approval for TikTok -> 200
+            valid_payload = {
+                "update_id": 2002,
+                "callback_query": {
+                    "id": "cb-tt-2002",
+                    "data": f"approve_platform:tiktok:{run_id}",
+                    "message": {"chat": {"id": 777000}},
+                },
+            }
+            res_ok = client.post("/api/telegram/webhook", headers=headers, json=valid_payload)
+            assert res_ok.status_code == 200
+            assert res_ok.json()["ok"] is True
+            assert res_ok.json()["status"] == "approved"
+            assert published_events == [{"asset_id": asset_id, "platforms": ["tiktok"]}]
+
+            # Duplicate replay of exact same callback -> 200 duplicate, no extra publish
+            res_dup = client.post("/api/telegram/webhook", headers=headers, json=valid_payload)
+            assert res_dup.status_code == 200
+            assert res_dup.json()["ok"] is True
+            assert res_dup.json()["status"] == "duplicate"
+            assert len(published_events) == 1
+
+            # Stale/out-of-order reject after approval -> 200 ignored
+            res_stale_reject = client.post(
+                "/api/telegram/webhook",
+                headers=headers,
+                json={
+                    "update_id": 2003,
+                    "callback_query": {
+                        "id": "cb-stale-rej-2003",
+                        "data": f"reject:{run_id}",
+                        "message": {"chat": {"id": 777000}},
+                    },
+                },
+            )
+            assert res_stale_reject.status_code == 200
+            assert res_stale_reject.json()["status"] == "ignored"
+            assert db_session.get(SourceVideo, video_id).status == "approved"
+
+            # Second run: reject first, then out-of-order approve_all -> 200 ignored, zero publish
+            run2_id, _, video2_id = _seed_webhook_run(db_session, run_id="run-wh-rej")
+            res_rej = client.post(
+                "/api/telegram/webhook",
+                headers=headers,
+                json={
+                    "update_id": 2004,
+                    "callback_query": {
+                        "id": "cb-rej-2004",
+                        "data": f"reject:{run2_id}",
+                        "message": {"chat": {"id": 777000}},
+                    },
+                },
+            )
+            assert res_rej.status_code == 200
+            assert res_rej.json()["status"] == "rejected"
+
+            res_app_after_rej = client.post(
+                "/api/telegram/webhook",
+                headers=headers,
+                json={
+                    "update_id": 2005,
+                    "callback_query": {
+                        "id": "cb-app-2005",
+                        "data": f"approve_all:{run2_id}",
+                        "message": {"chat": {"id": 777000}},
+                    },
+                },
+            )
+            assert res_app_after_rej.status_code == 200
+            assert res_app_after_rej.json()["status"] == "ignored"
+            assert len(published_events) == 1
+            assert db_session.get(SourceVideo, video2_id).status == "rejected"
+    finally:
+        routes._redis_clients.clear()
+

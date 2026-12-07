@@ -1,4 +1,5 @@
 import json
+import urllib.error
 import urllib.request
 import uuid
 from abc import ABC, abstractmethod
@@ -33,6 +34,10 @@ class BaseTelegramClient(ABC):
     def answer_callback_query(self, callback_query_id: str, text: str = "") -> dict:
         raise NotImplementedError
 
+    @abstractmethod
+    def get_updates(self, offset: int | None = None, timeout: int = 30) -> list[dict]:
+        raise NotImplementedError
+
 
 class TelegramClient(BaseTelegramClient):
     """Cliente nativo sobre urllib.request para a Telegram Bot API oficial."""
@@ -54,13 +59,23 @@ class TelegramClient(BaseTelegramClient):
             )
         self.timeout = timeout
 
+    def _sanitize_error(self, message: str) -> str:
+        if self.bot_token and self.bot_token in message:
+            return message.replace(self.bot_token, "<REDACTED>")
+        return message
+
     def _resolve_chat_id(self, chat_id: str | None) -> str:
         resolved = chat_id or self.default_chat_id
         if not resolved:
             raise ValueError("TELEGRAM_CHAT_ID ausente.")
         return str(resolved)
 
-    def _post_json(self, method: str, payload: dict) -> dict:
+    def _post_json(
+        self,
+        method: str,
+        payload: dict,
+        request_timeout: int | None = None,
+    ) -> dict:
         url = self.API_BASE.format(token=self.bot_token, method=method)
         req = urllib.request.Request(
             url,
@@ -68,8 +83,18 @@ class TelegramClient(BaseTelegramClient):
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+        effective_timeout = request_timeout if request_timeout is not None else self.timeout
+        try:
+            with urllib.request.urlopen(req, timeout=effective_timeout) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(
+                f"Telegram API HTTP {exc.code} em {method}: {self._sanitize_error(str(exc.reason))}"
+            ) from None
+        except urllib.error.URLError as exc:
+            raise RuntimeError(
+                f"Telegram API erro de rede em {method}: {self._sanitize_error(str(exc.reason))}"
+            ) from None
 
     def send_message(
         self,
@@ -130,8 +155,17 @@ class TelegramClient(BaseTelegramClient):
             headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(
+                f"Telegram API HTTP {exc.code} em sendVideo: {self._sanitize_error(str(exc.reason))}"
+            ) from None
+        except urllib.error.URLError as exc:
+            raise RuntimeError(
+                f"Telegram API erro de rede em sendVideo: {self._sanitize_error(str(exc.reason))}"
+            ) from None
 
     def answer_callback_query(self, callback_query_id: str, text: str = "") -> dict:
         return self._post_json(
@@ -139,15 +173,36 @@ class TelegramClient(BaseTelegramClient):
             {"callback_query_id": callback_query_id, "text": text},
         )
 
+    def get_updates(self, offset: int | None = None, timeout: int = 30) -> list[dict]:
+        payload: dict = {
+            "timeout": int(timeout),
+            "allowed_updates": ["callback_query"],
+        }
+        if offset is not None:
+            payload["offset"] = int(offset)
+        http_timeout = max(self.timeout, int(timeout) + 5)
+        response = self._post_json("getUpdates", payload, request_timeout=http_timeout)
+        if not response.get("ok", False):
+            description = self._sanitize_error(str(response.get("description", "unknown error")))
+            raise RuntimeError(f"Telegram getUpdates retornou ok=false: {description}")
+        result = response.get("result") or []
+        return list(result)
+
 
 class MockTelegramClient(BaseTelegramClient):
     """Cliente em memória para testes unitários e execução offline."""
 
-    def __init__(self, default_chat_id: str = "mock-chat-1"):
+    def __init__(
+        self,
+        default_chat_id: str = "mock-chat-1",
+        queued_updates: list[dict] | None = None,
+    ):
         self.default_chat_id = default_chat_id
         self.messages: list[dict] = []
         self.videos: list[dict] = []
         self.callbacks_answered: list[dict] = []
+        self.queued_updates: list[dict] = list(queued_updates or [])
+        self.get_updates_calls: list[dict] = []
 
     def send_message(
         self,
@@ -189,4 +244,11 @@ class MockTelegramClient(BaseTelegramClient):
         entry = {"callback_query_id": callback_query_id, "text": text}
         self.callbacks_answered.append(entry)
         return {"ok": True, "result": True}
+
+    def get_updates(self, offset: int | None = None, timeout: int = 30) -> list[dict]:
+        self.get_updates_calls.append({"offset": offset, "timeout": timeout})
+        if offset is None:
+            return list(self.queued_updates)
+        return [u for u in self.queued_updates if int(u.get("update_id", 0)) >= int(offset)]
+
 
