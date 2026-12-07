@@ -5,11 +5,11 @@ milestone_name: Autonomous Publishing & Production Hardening
 current_phase: 20
 current_phase_name: Bot Telegram Interativo & Publicação Social Oficial
 status: planning
-stopped_at: Phase 19 complete, ready to plan Phase 20
-last_updated: "2026-12-06T10:10:58.393Z"
+stopped_at: Phase 20 context gathered
+last_updated: "2026-12-07T03:19:00.712Z"
 last_activity: 2026-12-06
 last_activity_desc: Phase 19 complete, transitioned to Phase 20
-state_head: ed1b012c1160cac93d9e4e2af1c57f9af7c391dd
+state_head: 27aadd73992b1991d9266d8163a91faf2e3ae375
 progress:
   total_phases: 3
   completed_phases: 1
@@ -142,9 +142,9 @@ Last activity: 2026-12-06 — Phase 19 complete, transitioned to Phase 20
 
 ## Session
 
-**Last session:** 2026-12-03T02:51:56.699Z
-**Stopped at:** Phase 19 complete, ready to plan Phase 20
-**Resume file:** None
+**Last session:** 2026-12-07T03:19:00.526Z
+**Stopped at:** Phase 20 context gathered
+**Resume file:** .planning/phases/20-bot-telegram-interativo-publica-o-social-oficial/20-CONTEXT.md
 
 ## Operator Next Steps
 
