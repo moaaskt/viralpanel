@@ -1,8 +1,8 @@
 ---
 phase: "20"
 slug: "bot-telegram-interativo-publica-o-social-oficial"
-status: draft
-nyquist_compliant: false
+status: validated
+nyquist_compliant: true
 wave_0_complete: true
 created: "2026-12-07"
 ---

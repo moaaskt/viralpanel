@@ -16,7 +16,7 @@
 ### Phase Overview
 
 - [x] **Phase 19: Asset Lifecycle (`Migration 003`), Concorrência Multi-Worker e API** — `Asset.status` (`F-08`), padronização `completed` (`F-03`), `FOR UPDATE SKIP LOCKED` (`F-04`), retry recovery (`F-05`) e `metadata_json` na API (`F-09`). (completed 2026-12-06)
-- [ ] **Phase 20: Bot Telegram Interativo & Publicação Social Oficial** — Receptor interativo de callbacks no Telegram e adaptadores reais TikTok v2, Meta Graph v21.0 e YouTube Data API v3 (`F-02`).
+- [x] **Phase 20: Bot Telegram Interativo & Publicação Social Oficial** — Receptor interativo de callbacks no Telegram e adaptadores reais TikTok v2, Meta Graph v21.0 e YouTube Data API v3 (`F-02`). (completed 2026-12-07)
 - [ ] **Phase 21: Homologação E2E Supervisionada (Telegram → Publicação)** — Validação ponta a ponta com aprovação humana no Telegram e publicação real/homologada registrada no PostgreSQL.
 
 ---
@@ -51,5 +51,5 @@
 | Phase | Milestone | Plans Complete | Status | Completed |
 |---|---|---|---|---|
 | 19. Asset Lifecycle, Concorrência e API | v1.3 | 2/2 | Complete    | 2026-12-06 |
-| 20. Bot Telegram & Publicação Oficial | v1.3 | 2/2 | In Progress | — |
+| 20. Bot Telegram & Publicação Oficial | v1.3 | 2/2 | Complete    | 2026-12-07 |
 | 21. Homologação E2E Supervisionada | v1.3 | 0/0 | Not started | — |
