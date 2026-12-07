@@ -1,20 +1,39 @@
-from datetime import datetime, timezone
+import threading
+import time
+from datetime import datetime
 from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+
+fakeredis = pytest.importorskip("fakeredis")
 
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from viralpanel.config import Settings
 from viralpanel.database import Base
-from viralpanel.models import Asset, PipelineRun, Publication, Script, SourceVideo
-from viralpanel.publishing.base import MockPublisher
+from viralpanel.idempotency import IdempotencyManager
+from viralpanel.models import Asset, Publication, Script, SourceVideo
+from viralpanel.publishing.base import BasePublisher, MockPublisher, PublicationResult
+from viralpanel.publishing.metadata import PostMetadata
 from viralpanel.publishing.service import PublishingService
+from viralpanel.publishing.tiktok import TikTokPublisher
 from viralpanel.telegram.client import MockTelegramClient
 from viralpanel.telegram.notifier import TelegramNotifier
 
 
+def _make_locker(redis_client=None) -> IdempotencyManager:
+    return IdempotencyManager(client=redis_client or fakeredis.FakeRedis())
+
+
 def _setup_db_with_asset(tmp_path):
-    eng = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    eng = create_engine(
+        "sqlite://",
+        poolclass=StaticPool,
+        connect_args={"check_same_thread": False},
+    )
     Base.metadata.create_all(eng)
     factory = sessionmaker(bind=eng, expire_on_commit=False)
 
@@ -22,7 +41,12 @@ def _setup_db_with_asset(tmp_path):
     video_file.write_bytes(b"MOCKMP4DATA")
 
     with factory() as db:
-        src = SourceVideo(url="https://www.tiktok.com/@creator/video/101", author="creator", score=110.0, status="approved")
+        src = SourceVideo(
+            url="https://www.tiktok.com/@creator/video/101",
+            author="creator",
+            score=110.0,
+            status="approved",
+        )
         db.add(src)
         db.flush()
         script = Script(
@@ -33,10 +57,55 @@ def _setup_db_with_asset(tmp_path):
         )
         db.add(script)
         db.flush()
-        asset = Asset(script_id=script.id, asset_type="final_video", file_path=str(video_file), duration_seconds=18.0)
+        asset = Asset(
+            script_id=script.id,
+            asset_type="final_video",
+            file_path=str(video_file),
+            duration_seconds=18.0,
+        )
         db.add(asset)
         db.commit()
         return factory, asset.id, script.id
+
+
+class CountingPublisher(BasePublisher):
+    def __init__(
+        self,
+        platform_name: str,
+        delay_seconds: float = 0.0,
+        exc_to_raise: Exception | None = None,
+        custom_result: PublicationResult | None = None,
+    ):
+        self.platform_name = platform_name
+        self.delay_seconds = delay_seconds
+        self.exc_to_raise = exc_to_raise
+        self.custom_result = custom_result
+        self.call_count = 0
+        self._lock = threading.Lock()
+
+    def publish(
+        self,
+        video_path: Path,
+        metadata: PostMetadata,
+        scheduled_for: datetime | None = None,
+    ) -> PublicationResult:
+        with self._lock:
+            self.call_count += 1
+            idx = self.call_count
+        if self.delay_seconds > 0:
+            time.sleep(self.delay_seconds)
+        if self.exc_to_raise is not None:
+            raise self.exc_to_raise
+        if self.custom_result is not None:
+            return self.custom_result
+        return PublicationResult(
+            success=True,
+            platform=self.platform_name,
+            publication_id=f"{self.platform_name}-{idx}",
+            url=f"https://{self.platform_name}.example.com/post/{idx}",
+            status="scheduled" if scheduled_for else "published",
+            scheduled_for=scheduled_for,
+        )
 
 
 def test_publishing_service_persists_publications(tmp_path):
@@ -51,6 +120,7 @@ def test_publishing_service_persists_publications(tmp_path):
             "youtube": MockPublisher("youtube"),
         },
         notifier=notifier,
+        locker=_make_locker(),
     )
 
     with factory() as db:
@@ -62,14 +132,15 @@ def test_publishing_service_persists_publications(tmp_path):
         platforms = {p.platform for p in publications}
         assert platforms == {"tiktok", "instagram", "youtube"}
 
-        db_pubs = db.scalars(select(Publication).where(Publication.asset_id == asset.id)).all()
+        db_pubs = db.scalars(
+            select(Publication).where(Publication.asset_id == asset.id)
+        ).all()
         assert len(db_pubs) == 3
         for pub in db_pubs:
             assert pub.status == "published"
             assert pub.url is not None
             assert pub.published_at is not None
 
-        # Confirma notificação enviada no Telegram com links
         assert len(tg_client.messages) == 1
         msg = tg_client.messages[0]["text"]
         assert "Vídeo Publicado com Sucesso" in msg
@@ -78,21 +149,302 @@ def test_publishing_service_persists_publications(tmp_path):
         assert "Youtube:" in msg
 
 
+def test_publishing_service_filters_platforms_accurately(tmp_path):
+    factory, asset_id, script_id = _setup_db_with_asset(tmp_path)
+    tt = CountingPublisher("tiktok")
+    ig = CountingPublisher("instagram")
+    yt = CountingPublisher("youtube")
+
+    service = PublishingService(
+        publishers={"tiktok": tt, "instagram": ig, "youtube": yt},
+        locker=_make_locker(),
+    )
+
+    with factory() as db:
+        asset = db.get(Asset, asset_id)
+        script = db.get(Script, script_id)
+
+        pubs_tt = service.publish_asset(
+            db=db, asset=asset, script=script, platforms=["tiktok"]
+        )
+        assert [p.platform for p in pubs_tt] == ["tiktok"]
+        assert tt.call_count == 1
+        assert ig.call_count == 0
+        assert yt.call_count == 0
+
+        # Deduplicates aliases ("reels" -> "instagram") and skips unrequested platforms
+        pubs_rest = service.publish_asset(
+            db=db,
+            asset=asset,
+            script=script,
+            platforms=["instagram", "reels", "shorts"],
+        )
+        assert [p.platform for p in pubs_rest] == ["instagram", "youtube"]
+        assert tt.call_count == 1
+        assert ig.call_count == 1
+        assert yt.call_count == 1
+
+        with pytest.raises(ValueError, match="Plataforma desconhecida"):
+            service.publish_asset(
+                db=db, asset=asset, script=script, platforms=["orkut"]
+            )
+
+
+def test_publishing_service_isolates_per_platform_failures(tmp_path):
+    factory, asset_id, script_id = _setup_db_with_asset(tmp_path)
+    tg_client = MockTelegramClient()
+    notifier = TelegramNotifier(client=tg_client)
+
+    tt = CountingPublisher("tiktok")
+    ig_boom = CountingPublisher(
+        "instagram", exc_to_raise=RuntimeError("Meta Graph 500 internal error")
+    )
+    yt = CountingPublisher("youtube")
+
+    service = PublishingService(
+        publishers={"tiktok": tt, "instagram": ig_boom, "youtube": yt},
+        notifier=notifier,
+        locker=_make_locker(),
+    )
+
+    with factory() as db:
+        asset = db.get(Asset, asset_id)
+        script = db.get(Script, script_id)
+        pubs = service.publish_asset(db=db, asset=asset, script=script)
+
+        by_platform = {p.platform: p for p in pubs}
+        assert by_platform["tiktok"].status == "published"
+        assert by_platform["instagram"].status == "failed"
+        assert by_platform["instagram"].published_at is None
+        assert by_platform["youtube"].status == "published"
+
+        assert len(tg_client.messages) == 1
+        msg = tg_client.messages[0]["text"]
+        assert "Tiktok:" in msg
+        assert "Youtube:" in msg
+        assert "Instagram:" not in msg
+
+
+def test_publishing_service_uncertain_timeout_persists_pending_reconciliation_and_blocks_reupload(
+    tmp_path,
+):
+    factory, asset_id, script_id = _setup_db_with_asset(tmp_path)
+    shared_redis = fakeredis.FakeRedis()
+    locker = _make_locker(shared_redis)
+
+    tt_timeout = CountingPublisher(
+        "tiktok", exc_to_raise=TimeoutError("Uncertain PUT upload timeout")
+    )
+    ig_result_timeout = CountingPublisher(
+        "instagram",
+        custom_result=PublicationResult(
+            success=False,
+            platform="instagram",
+            publication_id="creation_uncertain_1",
+            status="pending_reconciliation",
+            error_message="Timeout on media_publish",
+        ),
+    )
+    yt_ok = CountingPublisher("youtube")
+
+    service = PublishingService(
+        publishers={
+            "tiktok": tt_timeout,
+            "instagram": ig_result_timeout,
+            "youtube": yt_ok,
+        },
+        locker=locker,
+    )
+
+    with factory() as db:
+        asset = db.get(Asset, asset_id)
+        script = db.get(Script, script_id)
+        pubs_first = service.publish_asset(db=db, asset=asset, script=script)
+
+        statuses = {p.platform: p.status for p in pubs_first}
+        assert statuses == {
+            "tiktok": "pending_reconciliation",
+            "instagram": "pending_reconciliation",
+            "youtube": "published",
+        }
+        assert tt_timeout.call_count == 1
+        assert ig_result_timeout.call_count == 1
+        assert yt_ok.call_count == 1
+
+        # Second invocation: BOTH pending_reconciliation AND published MUST block automatic re-upload
+        pubs_retry = service.publish_asset(db=db, asset=asset, script=script)
+        assert pubs_retry == []
+        assert tt_timeout.call_count == 1
+        assert ig_result_timeout.call_count == 1
+        assert yt_ok.call_count == 1
+
+        all_rows = db.scalars(
+            select(Publication).where(Publication.asset_id == asset_id)
+        ).all()
+        assert len(all_rows) == 3
+
+
+def test_publishing_service_atomic_idempotency_lock_blocks_concurrent_publications(
+    tmp_path,
+):
+    db_path = tmp_path / "concurrent_pub.db"
+    eng = create_engine(
+        f"sqlite:///{db_path}",
+        connect_args={"check_same_thread": False, "timeout": 10},
+    )
+    Base.metadata.create_all(eng)
+    factory = sessionmaker(bind=eng, expire_on_commit=False)
+
+    video_file = tmp_path / "concurrent_reaction_9x16.mp4"
+    video_file.write_bytes(b"MOCKMP4DATA")
+
+    with factory() as db:
+        src = SourceVideo(
+            url="https://www.tiktok.com/@creator/video/999",
+            author="creator",
+            score=120.0,
+            status="approved",
+        )
+        db.add(src)
+        db.flush()
+        script_row = Script(
+            source_video_id=src.id,
+            hook="Gancho concorrente.",
+            script_text="Texto concorrente completo.",
+            version=1,
+        )
+        db.add(script_row)
+        db.flush()
+        asset_row = Asset(
+            script_id=script_row.id,
+            asset_type="final_video",
+            file_path=str(video_file),
+            duration_seconds=18.0,
+        )
+        db.add(asset_row)
+        db.commit()
+        asset_id, script_id = asset_row.id, script_row.id
+
+    shared_redis = fakeredis.FakeRedis()
+
+    slow_tt = CountingPublisher("tiktok", delay_seconds=0.1)
+    service_a = PublishingService(
+        publishers={"tiktok": slow_tt},
+        locker=_make_locker(shared_redis),
+    )
+    service_b = PublishingService(
+        publishers={"tiktok": slow_tt},
+        locker=_make_locker(shared_redis),
+    )
+
+    barrier = threading.Barrier(2)
+    results = []
+    errors = []
+
+    def worker(svc: PublishingService):
+        try:
+            with factory() as session:
+                a = session.get(Asset, asset_id)
+                s = session.get(Script, script_id)
+                barrier.wait(timeout=5)
+                pubs = svc.publish_asset(db=session, asset=a, script=s, platforms=["tiktok"])
+                results.append(len(pubs))
+        except Exception as exc:  # pragma: no cover
+            errors.append(exc)
+
+    t1 = threading.Thread(target=worker, args=(service_a,))
+    t2 = threading.Thread(target=worker, args=(service_b,))
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
+
+    try:
+        assert errors == []
+        assert sorted(results) == [0, 1]
+        assert slow_tt.call_count == 1
+
+        with factory() as db:
+            rows = db.scalars(
+                select(Publication).where(
+                    Publication.asset_id == asset_id, Publication.platform == "tiktok"
+                )
+            ).all()
+            assert len(rows) == 1
+            assert rows[0].status == "published"
+    finally:
+        eng.dispose()
+
+
+def test_publishing_service_executes_select_for_update_on_postgresql_dialect(tmp_path):
+    """Em dialeto postgresql, adquire row-level lock SELECT ... FOR UPDATE em Asset antes de checar Publication."""
+    _, asset_id, script_id = _setup_db_with_asset(tmp_path)
+
+    executed_statements = []
+    mock_db = MagicMock()
+    pg_bind = MagicMock()
+    pg_bind.dialect.name = "postgresql"
+    mock_db.get_bind.return_value = pg_bind
+
+    def capture_execute(stmt, *args, **kwargs):
+        executed_statements.append(stmt)
+        res = MagicMock()
+        res.scalar_one_or_none.return_value = MagicMock(id=asset_id)
+        return res
+
+    mock_db.execute.side_effect = capture_execute
+    mock_scalars_result = MagicMock()
+    mock_scalars_result.first.return_value = None
+    mock_db.scalars.return_value = mock_scalars_result
+
+    asset = Asset(
+        id=asset_id,
+        script_id=script_id,
+        asset_type="final_video",
+        file_path=str(tmp_path / "final_reaction_9x16.mp4"),
+        duration_seconds=18.0,
+    )
+    script = Script(
+        id=script_id,
+        source_video_id="src-1",
+        hook="Gancho",
+        script_text="Texto completo",
+        version=1,
+    )
+
+    tt = CountingPublisher("tiktok")
+    service = PublishingService(
+        publishers={"tiktok": tt},
+        locker=_make_locker(),
+    )
+    pubs = service.publish_asset(
+        db=mock_db, asset=asset, script=script, platforms=["tiktok"]
+    )
+
+    assert len(pubs) == 1
+    assert len(executed_statements) == 1
+    compiled_sql = str(executed_statements[0].compile())
+    assert "FOR UPDATE" in compiled_sql.upper()
+    assert "ASSETS" in compiled_sql.upper()
+
+
 def test_publishing_service_fail_closed_when_no_platform_configured(monkeypatch):
     """Com PIPELINE_MOCK_MODE=false e nenhuma plataforma configurada, PublishingService levanta ValueError."""
-    import pytest
-    from viralpanel.config import Settings
-
     settings_no_creds = Settings(
         pipeline_mock_mode=False,
         tiktok_access_token=None,
         instagram_access_token=None,
         instagram_account_id=None,
+        youtube_client_id=None,
         youtube_client_secret=None,
         youtube_refresh_token=None,
         _env_file=None,
     )
-    monkeypatch.setattr("viralpanel.publishing.service.get_settings", lambda: settings_no_creds, raising=False)
+    monkeypatch.setattr(
+        "viralpanel.publishing.service.get_settings",
+        lambda: settings_no_creds,
+        raising=False,
+    )
     monkeypatch.setattr("viralpanel.publishing.auth.get_settings", lambda: settings_no_creds)
 
     with pytest.raises(ValueError, match="At least one publishing platform must be configured"):
@@ -101,19 +453,21 @@ def test_publishing_service_fail_closed_when_no_platform_configured(monkeypatch)
 
 def test_publishing_service_instantiates_only_configured_platforms_without_mocks(monkeypatch):
     """Com PIPELINE_MOCK_MODE=false, instancia apenas plataformas configuradas sem MockPublisher."""
-    from viralpanel.config import Settings
-    from viralpanel.publishing.tiktok import TikTokPublisher
-
     settings_partial = Settings(
         pipeline_mock_mode=False,
         tiktok_access_token="real-tiktok-token",
         instagram_access_token=None,
         instagram_account_id=None,
+        youtube_client_id=None,
         youtube_client_secret=None,
         youtube_refresh_token=None,
         _env_file=None,
     )
-    monkeypatch.setattr("viralpanel.publishing.service.get_settings", lambda: settings_partial, raising=False)
+    monkeypatch.setattr(
+        "viralpanel.publishing.service.get_settings",
+        lambda: settings_partial,
+        raising=False,
+    )
     monkeypatch.setattr("viralpanel.publishing.auth.get_settings", lambda: settings_partial)
     monkeypatch.setattr("viralpanel.publishing.tiktok.get_settings", lambda: settings_partial)
 
@@ -121,5 +475,3 @@ def test_publishing_service_instantiates_only_configured_platforms_without_mocks
     assert set(service.publishers.keys()) == {"tiktok"}
     assert isinstance(service.publishers["tiktok"], TikTokPublisher)
     assert not any(isinstance(pub, MockPublisher) for pub in service.publishers.values())
-
-
