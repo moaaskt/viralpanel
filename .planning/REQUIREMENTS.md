@@ -18,7 +18,7 @@
 
 ### Supervisão Telegram & Publicação Oficial (`PUB`)
 - [x] **PUB-01:** Bot Telegram interativo (webhook ou polling `getUpdates`) processando callbacks humanos reais de aprovação/rejeição com preview de vídeo antes da publicação.
-- [ ] **PUB-02 (`F-02`):** Publicação oficial com upload binário em chunks na **TikTok Content Posting API v2**, resumable upload na **Meta Graph API v21.0** (Instagram Reels) e OAuth 2.0 token refresh + stream multipart na **YouTube Data API v3**, com aprovação granular por plataforma.
+- [x] **PUB-02 (`F-02`):** Publicação oficial com upload binário em chunks na **TikTok Content Posting API v2**, resumable upload na **Meta Graph API v21.0** (Instagram Reels) e OAuth 2.0 token refresh + stream multipart na **YouTube Data API v3**, com aprovação granular por plataforma.
 - [ ] **PUB-03:** Homologação E2E supervisionada com aprovação via Telegram e registro de `Publication`s no PostgreSQL.
 
 ---
@@ -33,7 +33,7 @@
 | CORE-03 | Phase 19 | Complete |
 | CORE-04 | Phase 19 | Complete |
 | PUB-01 | Phase 20 | Complete |
-| PUB-02 | Phase 20 | Pending |
+| PUB-02 | Phase 20 | Complete |
 | PUB-03 | Phase 21 | Pending |
 
 **Coverage:** 8 requirements total, 8 mapped, 0 unmapped ✓

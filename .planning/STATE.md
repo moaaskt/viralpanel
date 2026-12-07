@@ -4,17 +4,17 @@ milestone: v1.3
 milestone_name: Autonomous Publishing & Production Hardening
 current_phase: 20
 current_phase_name: Bot Telegram Interativo & Publicação Social Oficial
-status: executing
-stopped_at: Completed 20-01-PLAN.md
-last_updated: "2026-12-07T03:53:30.680Z"
+status: verifying
+stopped_at: Completed 20-02-PLAN.md
+last_updated: "2026-12-07T04:17:00.589Z"
 last_activity: 2026-12-07
 last_activity_desc: Phase 20 execution started
-state_head: 0763f5bb0b55f253d6506ab0606745e89c77d81f
+state_head: fdc11a4961dd107721515d57628998956b42c5d1
 progress:
   total_phases: 3
   completed_phases: 1
   total_plans: 4
-  completed_plans: 3
+  completed_plans: 4
   percent: 33
 ---
 
@@ -31,7 +31,7 @@ See: [.planning/PROJECT.md](file:///.planning/PROJECT.md) (updated 2026-12-02)
 
 Phase: 20 (Bot Telegram Interativo & Publicação Social Oficial) — EXECUTING
 Plan: 2 of 2
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-12-07 — Phase 20 execution started
 
 ## Performance Metrics
@@ -63,6 +63,7 @@ Last activity: 2026-12-07 — Phase 20 execution started
 | Phase 17 P02 | 3min | 3 tasks | 6 files |
 | Phase 19 P01 | 4min | 2 tasks | 6 files |
 | Phase 20 P01 | 12min | 2 tasks | 10 files |
+| Phase 20 P02 | 17min | 1 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -117,6 +118,7 @@ Last activity: 2026-12-07 — Phase 20 execution started
 - [Phase 19]: Migration 003 adiciona Asset.status (server_default='active', ix_assets_status), Asset.purged_at e colunas de lease/fencing em SourceVideo mantendo 001/002 imutaveis
 - [Phase 19]: StorageManager.cleanup_old_runs(days_retention=7, db=None) marca assets removidos e orfaos sob base_dir como purged com db.rollback() em falhas
 - [Phase 20]: D-01/D-02: Webhook POST /api/telegram/webhook (X-Telegram-Bot-Api-Secret-Token fail-closed antes do parse JSON + TELEGRAM_CHAT_ID) e CLI viralpanel telegram-poll compartilhando SupervisionService.process_telegram_update com lock Redis tg:cb e retencao de 50 callbacks
+- [Phase 20]: D-03/D-04: TikTokPublisher (chunked PUT 5MB-64MB + status/fetch polling), InstagramPublisher (resumable rupload + FINISHED polling + media_publish), YouTubePublisher (OAuth2 refresh_token cache com expires_at + 1 retry em 401) e PublishingService.publish_asset(..., platforms=...) com lock Redis pub:{asset.id}:{platform}, SELECT FOR UPDATE em Asset (PostgreSQL) e quarentena pending_reconciliation em timeouts incertos
 
 ### Roadmap Evolution
 
@@ -144,8 +146,8 @@ Last activity: 2026-12-07 — Phase 20 execution started
 
 ## Session
 
-**Last session:** 2026-12-07T03:53:30.501Z
-**Stopped at:** Completed 20-01-PLAN.md
+**Last session:** 2026-12-07T04:17:00.393Z
+**Stopped at:** Completed 20-02-PLAN.md
 **Resume file:** None
 
 ## Operator Next Steps

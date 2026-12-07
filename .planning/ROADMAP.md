@@ -35,6 +35,9 @@
 **Goal:** Implementar receptor interativo de callbacks no Telegram e adaptadores reais TikTok v2, Meta Graph v21.0 e YouTube Data API v3 (`F-02`).  
 **Depends on:** Phase 19  
 **Requirements:** PUB-01, PUB-02  
+**Plans:** 2/2 plans complete
+- [x] 20-01-PLAN.md
+- [x] 20-02-PLAN.md
 
 ### Phase 21: Homologação E2E Supervisionada (Telegram → Publicação)
 **Goal:** Validar ponta a ponta com aprovação humana no Telegram e registro de publicações no PostgreSQL.  
@@ -48,5 +51,5 @@
 | Phase | Milestone | Plans Complete | Status | Completed |
 |---|---|---|---|---|
 | 19. Asset Lifecycle, Concorrência e API | v1.3 | 2/2 | Complete    | 2026-12-06 |
-| 20. Bot Telegram & Publicação Oficial | v1.3 | 1/2 | In Progress | — |
+| 20. Bot Telegram & Publicação Oficial | v1.3 | 2/2 | In Progress | — |
 | 21. Homologação E2E Supervisionada | v1.3 | 0/0 | Not started | — |
