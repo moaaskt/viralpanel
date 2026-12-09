@@ -22,8 +22,11 @@ class MetadataGenerator:
     PLATFORM_SPECIFIC_TAGS = {
         "tiktok": ["fyp", "paravoce", "viral"],
         "instagram": ["reels", "reelsbrasil", "curiosidadesbrasil"],
+        "facebook": ["reels", "motivacao", "desenvolvimentopessoal"],
         "youtube": ["Shorts", "shortsbrasil"],
     }
+
+    PLATFORM_HASHTAGS = PLATFORM_SPECIFIC_TAGS
 
     def generate(
         self,
@@ -32,9 +35,11 @@ class MetadataGenerator:
         hook: str | None = None,
         extra_tags: list[str] | None = None,
     ) -> PostMetadata:
-        plat = platform.lower()
+        plat = platform.strip().lower()
         if plat in ("reels", "insta"):
             plat = "instagram"
+        elif plat in ("fb", "facebook_pages"):
+            plat = "facebook"
         elif plat in ("shorts", "yt"):
             plat = "youtube"
 
@@ -92,6 +97,19 @@ class MetadataGenerator:
                 platform="instagram",
                 title=title,
                 description=raw_text,
+                hashtags=unique_tags,
+                formatted_caption=caption,
+            )
+
+        elif plat == "facebook":
+            # Facebook Pages Reels caption
+            caption = f"{title}\n\n{raw_text}\n\nSiga a página para mais descobertas diárias.\n\n{hash_str}"
+            if len(caption) > 2200:
+                caption = caption[:2197] + "..."
+            return PostMetadata(
+                platform="facebook",
+                title=title,
+                description=caption,
                 hashtags=unique_tags,
                 formatted_caption=caption,
             )

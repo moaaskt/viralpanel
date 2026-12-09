@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     tiktok_access_token: str | None = None
     instagram_access_token: str | None = None
     instagram_account_id: str | None = None
+    facebook_page_id: str | None = None
+    facebook_page_access_token: str | None = None
     youtube_client_id: str | None = None
     youtube_client_secret: str | None = None
     youtube_refresh_token: str | None = None
