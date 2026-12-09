@@ -4,12 +4,13 @@ milestone: v1.3
 milestone_name: Autonomous Publishing & Production Hardening
 current_phase: 21
 current_phase_name: Homologação E2E Supervisionada
-status: Phase 20 complete — ready for Phase 21
+current_plan: 2
+status: Phase 21 in progress — Wave 1 (21-00) complete
 stopped_at: Completed 21-00-PLAN.md
-last_updated: "2026-12-09T17:54:52.331Z"
-last_activity: 2026-12-07
-last_activity_desc: Phase 20 complete, ready for Phase 21
-state_head: 0d1bdb41891640e3c612cc56ec450b44d45ea71b
+last_updated: "2026-12-09T17:55:23.518Z"
+last_activity: 2026-12-09
+last_activity_desc: Completed Plan 21-00 (FacebookPublisher & Official Integration)
+state_head: e2eb4df8bc00d1c0fc61082244c78b8d65bb2a2d
 progress:
   total_phases: 3
   completed_phases: 2
@@ -30,9 +31,11 @@ See: [.planning/PROJECT.md](file:///.planning/PROJECT.md) (updated 2026-12-07)
 ## Current Position
 
 Phase: 21 — Homologação E2E Supervisionada (Telegram → Publicação)
-Plan: Not started
-Status: Ready to discuss Phase 21
-Last activity: 2026-12-07 — Phase 20 complete
+Current Plan: 2
+Total Plans in Phase: 2
+Status: Wave 1 (21-00) complete — ready for Wave 2 (21-01)
+Last activity: 2026-12-09 — Completed 21-00-PLAN.md
+Progress: [███████░░░] 67%
 
 ## Accumulated Context
 
