@@ -4,7 +4,7 @@ from typing import Iterator
 
 from viralpanel.telegram.client import BaseTelegramClient
 
-SUPPORTED_PLATFORMS: tuple[str, ...] = ("tiktok", "instagram", "youtube")
+SUPPORTED_PLATFORMS: tuple[str, ...] = ("tiktok", "instagram", "facebook", "youtube")
 
 
 @dataclass(frozen=True)
@@ -25,6 +25,7 @@ def build_approval_inline_keyboard(run_id: str) -> dict:
             [
                 {"text": "TikTok 🎵", "callback_data": f"approve_platform:tiktok:{run_id}"},
                 {"text": "Instagram 📸", "callback_data": f"approve_platform:instagram:{run_id}"},
+                {"text": "Facebook 📘", "callback_data": f"approve_platform:facebook:{run_id}"},
                 {"text": "YouTube ▶️", "callback_data": f"approve_platform:youtube:{run_id}"},
             ],
             [

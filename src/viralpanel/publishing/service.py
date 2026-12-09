@@ -11,13 +11,14 @@ from viralpanel.idempotency import IdempotencyManager
 from viralpanel.models import Asset, Publication, Script
 from viralpanel.publishing.auth import PlatformCredentials
 from viralpanel.publishing.base import BasePublisher, MockPublisher, PublicationResult
+from viralpanel.publishing.facebook import FacebookPublisher
 from viralpanel.publishing.instagram import InstagramPublisher
 from viralpanel.publishing.metadata import MetadataGenerator
 from viralpanel.publishing.tiktok import TikTokPublisher
 from viralpanel.publishing.youtube import YouTubePublisher
 from viralpanel.telegram.notifier import TelegramNotifier
 
-KNOWN_PLATFORMS = frozenset({"tiktok", "instagram", "youtube"})
+KNOWN_PLATFORMS = frozenset({"tiktok", "instagram", "facebook", "youtube"})
 BLOCKING_PUBLICATION_STATUSES = ("published", "pending_reconciliation")
 PUBLICATION_LOCK_TTL_SECONDS = 3600
 
@@ -26,6 +27,8 @@ def _normalize_platform_name(platform: str) -> str:
     plat = platform.strip().lower()
     if plat in ("reels", "insta"):
         return "instagram"
+    if plat in ("fb", "facebook_pages"):
+        return "facebook"
     if plat in ("shorts", "yt"):
         return "youtube"
     return plat
@@ -94,6 +97,14 @@ class PublishingService:
                 if creds.is_platform_configured("instagram")
                 else MockPublisher("instagram")
             )
+            pubs["facebook"] = (
+                FacebookPublisher(
+                    access_token=creds.facebook_page_access_token,
+                    page_id=creds.facebook_page_id,
+                )
+                if creds.is_platform_configured("facebook")
+                else MockPublisher("facebook")
+            )
             pubs["youtube"] = (
                 YouTubePublisher()
                 if creds.is_platform_configured("youtube")
@@ -105,6 +116,11 @@ class PublishingService:
             pubs["tiktok"] = TikTokPublisher()
         if creds.is_platform_configured("instagram"):
             pubs["instagram"] = InstagramPublisher()
+        if creds.is_platform_configured("facebook"):
+            pubs["facebook"] = FacebookPublisher(
+                access_token=creds.facebook_page_access_token,
+                page_id=creds.facebook_page_id,
+            )
         if creds.is_platform_configured("youtube"):
             pubs["youtube"] = YouTubePublisher()
 
