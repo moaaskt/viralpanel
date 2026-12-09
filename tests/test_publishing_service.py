@@ -17,6 +17,7 @@ from viralpanel.database import Base
 from viralpanel.idempotency import IdempotencyManager
 from viralpanel.models import Asset, Publication, Script, SourceVideo
 from viralpanel.publishing.base import BasePublisher, MockPublisher, PublicationResult
+from viralpanel.publishing.facebook import FacebookPublisher
 from viralpanel.publishing.metadata import PostMetadata
 from viralpanel.publishing.service import PublishingService
 from viralpanel.publishing.tiktok import TikTokPublisher
@@ -435,6 +436,8 @@ def test_publishing_service_fail_closed_when_no_platform_configured(monkeypatch)
         tiktok_access_token=None,
         instagram_access_token=None,
         instagram_account_id=None,
+        facebook_page_id=None,
+        facebook_page_access_token=None,
         youtube_client_id=None,
         youtube_client_secret=None,
         youtube_refresh_token=None,
@@ -458,6 +461,8 @@ def test_publishing_service_instantiates_only_configured_platforms_without_mocks
         tiktok_access_token="real-tiktok-token",
         instagram_access_token=None,
         instagram_account_id=None,
+        facebook_page_id=None,
+        facebook_page_access_token=None,
         youtube_client_id=None,
         youtube_client_secret=None,
         youtube_refresh_token=None,
@@ -475,3 +480,102 @@ def test_publishing_service_instantiates_only_configured_platforms_without_mocks
     assert set(service.publishers.keys()) == {"tiktok"}
     assert isinstance(service.publishers["tiktok"], TikTokPublisher)
     assert not any(isinstance(pub, MockPublisher) for pub in service.publishers.values())
+
+
+def test_publishing_service_facebook_support_idempotency_and_partial_isolation(
+    tmp_path, monkeypatch
+):
+    """Valida publicação Facebook Pages, aliases ('fb'/'facebook_pages'), bloqueio de duplicidade e isolamento parcial."""
+    # 1) Instanciação exclusiva de FacebookPublisher quando apenas Facebook está configurado em modo real
+    settings_fb_only = Settings(
+        pipeline_mock_mode=False,
+        tiktok_access_token=None,
+        instagram_access_token=None,
+        instagram_account_id=None,
+        facebook_page_id="fb_page_777",
+        facebook_page_access_token="fb_page_tok_secret",
+        youtube_client_id=None,
+        youtube_client_secret=None,
+        youtube_refresh_token=None,
+        _env_file=None,
+    )
+    monkeypatch.setattr(
+        "viralpanel.publishing.service.get_settings",
+        lambda: settings_fb_only,
+        raising=False,
+    )
+    monkeypatch.setattr("viralpanel.publishing.auth.get_settings", lambda: settings_fb_only)
+    monkeypatch.setattr("viralpanel.publishing.facebook.get_settings", lambda: settings_fb_only)
+
+    real_fb_service = PublishingService()
+    assert set(real_fb_service.publishers.keys()) == {"facebook"}
+    assert isinstance(real_fb_service.publishers["facebook"], FacebookPublisher)
+    assert real_fb_service.publishers["facebook"].page_id == "fb_page_777"
+
+    # 2) Publicação via alias ('fb'/'facebook_pages'), isolamento de falha em outra rede e bloqueio de duplicidade
+    factory, asset_id, script_id = _setup_db_with_asset(tmp_path)
+    fb_pub = CountingPublisher("facebook")
+    ig_fail = CountingPublisher("instagram", exc_to_raise=RuntimeError("IG API 502"))
+
+    service = PublishingService(
+        publishers={"facebook": fb_pub, "instagram": ig_fail},
+        locker=_make_locker(),
+    )
+
+    with factory() as db:
+        asset = db.get(Asset, asset_id)
+        script = db.get(Script, script_id)
+
+        pubs = service.publish_asset(
+            db=db,
+            asset=asset,
+            script=script,
+            platforms=["fb", "facebook_pages", "instagram"],
+        )
+        by_plat = {p.platform: p for p in pubs}
+        assert set(by_plat.keys()) == {"facebook", "instagram"}
+        assert by_plat["facebook"].status == "published"
+        assert by_plat["instagram"].status == "failed"
+        assert fb_pub.call_count == 1
+        assert ig_fail.call_count == 1
+
+        # Re-disparo para 'facebook' deve ser bloqueado por Publication(status='published')
+        dup_pubs = service.publish_asset(
+            db=db, asset=asset, script=script, platforms=["facebook"]
+        )
+        assert dup_pubs == []
+        assert fb_pub.call_count == 1
+
+    # 3) Bloqueio de reenvio automático quando Facebook retorna pending_reconciliation
+    factory2, asset_id2, script_id2 = _setup_db_with_asset(tmp_path)
+    fb_uncertain = CountingPublisher(
+        "facebook",
+        custom_result=PublicationResult(
+            success=False,
+            platform="facebook",
+            publication_id="fb_vid_uncertain",
+            status="pending_reconciliation",
+            error_message="Timeout on video_reels finish",
+        ),
+    )
+    service_uncertain = PublishingService(
+        publishers={"facebook": fb_uncertain},
+        locker=_make_locker(),
+    )
+
+    with factory2() as db2:
+        asset2 = db2.get(Asset, asset_id2)
+        script2 = db2.get(Script, script_id2)
+
+        first = service_uncertain.publish_asset(
+            db=db2, asset=asset2, script=script2, platforms=["facebook"]
+        )
+        assert len(first) == 1
+        assert first[0].status == "pending_reconciliation"
+        assert fb_uncertain.call_count == 1
+
+        second = service_uncertain.publish_asset(
+            db=db2, asset=asset2, script=script2, platforms=["facebook"]
+        )
+        assert second == []
+        assert fb_uncertain.call_count == 1

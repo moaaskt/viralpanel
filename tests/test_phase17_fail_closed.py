@@ -40,6 +40,8 @@ def _real_mode_settings(**overrides) -> Settings:
         tiktok_access_token=None,
         instagram_access_token=None,
         instagram_account_id=None,
+        facebook_page_id=None,
+        facebook_page_access_token=None,
         youtube_client_secret=None,
         youtube_refresh_token=None,
         tts_provider="edge",

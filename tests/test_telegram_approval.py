@@ -92,6 +92,7 @@ def test_build_approval_inline_keyboard_emits_three_granular_rows():
     assert rows[0] == [
         {"text": "TikTok 🎵", "callback_data": "approve_platform:tiktok:run-abc"},
         {"text": "Instagram 📸", "callback_data": "approve_platform:instagram:run-abc"},
+        {"text": "Facebook 📘", "callback_data": "approve_platform:facebook:run-abc"},
         {"text": "YouTube ▶️", "callback_data": "approve_platform:youtube:run-abc"},
     ]
     assert rows[1] == [
@@ -110,6 +111,11 @@ def test_parse_approval_callback_data_granular_and_backward_compatible():
 
     c_ig = parse_approval_callback_data("approve_platform:instagram:run-10")
     assert c_ig.platform == "instagram"
+
+    c_fb = parse_approval_callback_data("approve_platform:facebook:run-10")
+    assert c_fb == ApprovalCallback(
+        action="approve_platform", run_id="run-10", platform="facebook"
+    )
 
     c_yt = parse_approval_callback_data("approve_platform:youtube:run-10")
     assert c_yt.platform == "youtube"
@@ -163,6 +169,7 @@ def test_supervised_mode_sends_video_preview_and_handles_granular_approve(tmp_pa
         rows = client.videos[0]["reply_markup"]["inline_keyboard"]
         assert len(rows) == 3
         assert rows[0][0]["callback_data"] == f"approve_platform:tiktok:{run_id}"
+        assert rows[0][2]["callback_data"] == f"approve_platform:facebook:{run_id}"
         assert rows[1][0]["callback_data"] == f"approve_all:{run_id}"
         assert rows[2][0]["callback_data"] == f"reject:{run_id}"
 
@@ -181,11 +188,26 @@ def test_supervised_mode_sends_video_preview_and_handles_granular_approve(tmp_pa
         assert meta["approved_asset_id"] == asset_id
         assert meta["approved_platforms"] == ["tiktok"]
 
+        # Granular approval specifically for Facebook
+        decision_fb = service.process_callback(
+            db,
+            f"approve_platform:facebook:{run_id}",
+            callback_query_id="cb-fb-2",
+            publishing_service=pub_service,
+            chat_id=AUTHORIZED_CHAT_ID,
+        )
+        assert decision_fb == "approved"
+        assert published_calls[-1] == {"asset_id": asset_id, "platforms": ["facebook"]}
+        assert db.get(PipelineRun, run_id).run_metadata["approved_platforms"] == [
+            "tiktok",
+            "facebook",
+        ]
+
         # Approve remaining via approve_all -> only remaining platforms dispatched
         decision_rest = service.process_callback(
             db,
             f"approve_all:{run_id}",
-            callback_query_id="cb-all-2",
+            callback_query_id="cb-all-3",
             publishing_service=pub_service,
             chat_id=AUTHORIZED_CHAT_ID,
         )
