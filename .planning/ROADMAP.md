@@ -52,4 +52,4 @@
 |---|---|---|---|---|
 | 19. Asset Lifecycle, Concorrência e API | v1.3 | 2/2 | Complete    | 2026-12-06 |
 | 20. Bot Telegram & Publicação Oficial | v1.3 | 2/2 | Complete    | 2026-12-07 |
-| 21. Homologação E2E Supervisionada | v1.3 | 0/0 | Not started | — |
+| 21. Homologação E2E Supervisionada | v1.3 | 1/2 | In Progress | — |

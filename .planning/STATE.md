@@ -5,16 +5,16 @@ milestone_name: Autonomous Publishing & Production Hardening
 current_phase: 21
 current_phase_name: Homologação E2E Supervisionada
 status: Phase 20 complete — ready for Phase 21
-stopped_at: Phase 21 context gathered
-last_updated: "2026-12-07T21:11:11.517Z"
+stopped_at: Completed 21-00-PLAN.md
+last_updated: "2026-12-09T17:54:52.331Z"
 last_activity: 2026-12-07
 last_activity_desc: Phase 20 complete, ready for Phase 21
-state_head: 9421d6134df81597bf5491ba3bec90933c0c0d0d
+state_head: 0d1bdb41891640e3c612cc56ec450b44d45ea71b
 progress:
   total_phases: 3
   completed_phases: 2
-  total_plans: 4
-  completed_plans: 4
+  total_plans: 6
+  completed_plans: 5
   percent: 67
 ---
 
@@ -45,9 +45,16 @@ Last activity: 2026-12-07 — Phase 20 complete
 - [Phase 19]: Migration `003` (`Asset.status`, `Asset.purged_at`, `SourceVideo.reservation_token`, `lease_expires_at`, `claimed_run_id`), `SELECT ... FOR UPDATE SKIP LOCKED`, `PipelineRun.status = "completed"` e `ScriptSchema.metadata_json`.
 - [Phase 20]: Webhook `POST /api/telegram/webhook` (`X-Telegram-Bot-Api-Secret-Token` + `TELEGRAM_CHAT_ID`) e CLI `viralpanel telegram-poll` com lock Redis `tg:cb` e retenção de 50 callbacks.
 - [Phase 20]: `TikTokPublisher` (chunks `5MB–64MB`), `InstagramPublisher` (resumable `rupload`), `YouTubePublisher` (OAuth2 refresh cache + 1 retry `401`) e `PublishingService.publish_asset(..., platforms=...)` com lock Redis `pub:{asset.id}:{platform}`, `SELECT FOR UPDATE` e `pending_reconciliation`.
+- [Phase 21]: FacebookPublisher via Meta Graph API v27.0 /{page_id}/video_reels (START/UPLOAD/FINISH + permalink_url), pending_reconciliation on post-upload timeouts, and granular Telegram 'Facebook' approval button.
 
 ## Session
 
-**Last session:** 2026-12-07T21:11:11.192Z
-**Stopped at:** Phase 21 context gathered
-**Resume file:** .planning/phases/21-homologa-o-e2e-supervisionada-telegram-publica-o/21-CONTEXT.md
+**Last session:** 2026-12-09T17:54:51.982Z
+**Stopped at:** Completed 21-00-PLAN.md
+**Resume file:** .planning/phases/21-homologa-o-e2e-supervisionada-telegram-publica-o/21-01-PLAN.md
+
+## Performance Metrics
+
+| Plan | Duration | Tasks | Files |
+|------|----------|-------|-------|
+| Phase 21 P00 | 8min | 3 tasks | 14 files |
