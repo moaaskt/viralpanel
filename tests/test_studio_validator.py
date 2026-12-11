@@ -164,12 +164,12 @@ def test_validate_source_footage_quality_fractional_fps(tmp_path, monkeypatch):
 
 def test_check_subtitle_avatar_non_overlap_matrix_with_padding():
     """Valida por AABB 2D que legendas (1 e 2 linhas) com MarginV=550 estão separadas
-    verticalmente do avatar top-left, com folga >=24px, e dentro da área segura."""
+    verticalmente do avatar bottom-left, com folga >=24px, e dentro da área segura."""
     safe = SafeZones9x16()
     av_x1 = safe.AVATAR_MARGIN_LEFT  # 48
-    av_y1 = safe.AVATAR_MARGIN_TOP  # 250
+    av_y1 = safe.AVATAR_MARGIN_TOP  # 920
     av_x2 = av_x1 + safe.AVATAR_SIZE  # 308
-    av_y2 = av_y1 + safe.AVATAR_SIZE  # 510
+    av_y2 = av_y1 + safe.AVATAR_SIZE  # 1180
     avatar_bbox = (av_x1, av_y1, av_x2, av_y2)
 
     x_text_left = safe.SUBTITLE_MARGIN_LEFT  # 80
@@ -186,8 +186,8 @@ def test_check_subtitle_avatar_non_overlap_matrix_with_padding():
     assert check_subtitle_avatar_non_overlap(sub_2_lines, avatar_bbox, box_padding=16) is True
     assert (sub_1_line[1] - (av_y2 + 16)) >= 24  # folga vertical avatar -> legenda
 
-    # Caso de colisão real (caixa sobre o avatar top-left)
-    colliding_sub = (48, 250, 400, 510)
+    # Caso de colisão real (caixa sobre o avatar bottom-left)
+    colliding_sub = (48, 920, 400, 1180)
     assert check_subtitle_avatar_non_overlap(colliding_sub, avatar_bbox, box_padding=16) is False
 
 

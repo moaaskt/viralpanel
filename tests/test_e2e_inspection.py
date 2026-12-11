@@ -512,7 +512,7 @@ def test_composed_avatar_transparency_and_no_leak(tmp_path: Path):
         idx = (y * 1080 + x) * 3
         return ref_bytes[idx], ref_bytes[idx + 1], ref_bytes[idx + 2]
 
-    # Avatar bounding box calibrada: SafeZones9x16 (X=48..308, Y=250..510)
+    # Avatar bounding box calibrada: SafeZones9x16 (X=48..308, Y=920..1180)
     box_x0 = SafeZones9x16.AVATAR_MARGIN_LEFT
     box_y0 = SafeZones9x16.AVATAR_MARGIN_TOP
     box_x1 = box_x0 + SafeZones9x16.AVATAR_SIZE
@@ -686,7 +686,7 @@ def test_avatar_no_green_artifacts_synthetic(tmp_path: Path):
 
 def test_subtitle_avatar_clearance_and_multi_line_safe_zones(tmp_path: Path):
     """Valida empiricamente que legendas preservam folga >= 24px até a borda direita
-    da área segura (x<=920) e ficam dentro da zona [1200, 1390], longe do avatar top-left."""
+    da área segura (x<=920) e ficam dentro da zona [1200, 1390], longe do avatar bottom-left."""
     if shutil.which("ffmpeg") is None:
         pytest.skip("FFmpeg necessário para validação de safe zones de legenda")
 

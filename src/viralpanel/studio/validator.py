@@ -513,7 +513,7 @@ class MediaQualityValidator:
 
         Critério objetivo de transparência externa:
         - Bounding box do avatar em 1080x1920 derivada de SafeZones9x16
-          (X in [48, 308], Y in [250, 510], centro (cx=178, cy=380), raio=130).
+          (X in [48, 308], Y in [920, 1180], centro (cx=178, cy=1050), raio=130).
         - Tolerância por canal / distância: cada ponto amostrado externo ao círculo (hypot >= radius + 12.0)
           deve ter diferença máxima por canal <= `tolerance` em relação a `expected_bg_rgb`.
         """
@@ -566,11 +566,11 @@ class MediaQualityValidator:
             return raw[idx], raw[idx + 1], raw[idx + 2]
 
         box_x0 = SafeZones9x16.AVATAR_MARGIN_LEFT  # 48
-        box_y0 = SafeZones9x16.AVATAR_MARGIN_TOP  # 250
+        box_y0 = SafeZones9x16.AVATAR_MARGIN_TOP  # 920
         box_x1 = box_x0 + SafeZones9x16.AVATAR_SIZE  # 308
-        box_y1 = box_y0 + SafeZones9x16.AVATAR_SIZE  # 510
+        box_y1 = box_y0 + SafeZones9x16.AVATAR_SIZE  # 1180
         cx = box_x0 + SafeZones9x16.AVATAR_SIZE // 2  # 178
-        cy = box_y0 + SafeZones9x16.AVATAR_SIZE // 2  # 380
+        cy = box_y0 + SafeZones9x16.AVATAR_SIZE // 2  # 1050
         radius = SafeZones9x16.AVATAR_SIZE / 2.0  # 130.0
 
         # 1. Os 4 cantos obrigatórios de linha de base (dentro da bounding box, fora do círculo)
