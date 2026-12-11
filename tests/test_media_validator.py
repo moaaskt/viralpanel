@@ -263,12 +263,14 @@ def test_inspect_composed_avatar_transparency(tmp_path: Path):
         timestamp_sec=0.5,
     )
     assert res_ok.passed is True, f"Falha inesperada na inspeção de pixels: {res_ok.errors}"
-    assert res_ok.details["distributed_points_checked"] >= 70
+    # 64 pontos com a exclusão radius+12 (ringing de croma yuv420p); o limiar
+    # fica abaixo do medido para não acoplar o teste à geometria exata.
+    assert res_ok.details["distributed_points_checked"] >= 60
     assert res_ok.details["distributed_points_failed"] == 0
 
     # 2. Caixa branca opaca inteira no lugar do avatar deve reprovar
-    box_x0 = SafeZones9x16.WIDTH - SafeZones9x16.AVATAR_SIZE - SafeZones9x16.AVATAR_MARGIN_RIGHT
-    box_y0 = SafeZones9x16.HEIGHT - SafeZones9x16.AVATAR_SIZE - SafeZones9x16.AVATAR_MARGIN_BOTTOM
+    box_x0 = SafeZones9x16.AVATAR_MARGIN_LEFT
+    box_y0 = SafeZones9x16.AVATAR_MARGIN_TOP
     av_size = SafeZones9x16.AVATAR_SIZE
     opaque_box_video = tmp_path / "composed_white_box.mp4"
     subprocess.run(

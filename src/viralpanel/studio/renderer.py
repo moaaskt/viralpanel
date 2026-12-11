@@ -22,9 +22,38 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Tamanho do avatar no layout full_avatar: ocupa o centro da tela (y 370–1250),
-# acima da zona de legendas (y 1400–1580, SafeZones9x16).
+# Tamanho do avatar no layout full_avatar: ocupa o centro da tela (y 340–1220),
+# acima da zona de legendas (y 1220–1380, SafeZones9x16).
 FULL_AVATAR_SIZE: int = 880
+
+# Regra Zunto (2026-12-11): trocar o enquadramento a cada 3–4 segundos.
+# O palco é recortado com zoom e o recorte alterna esquerda/centro/direita a
+# cada FRAMING_INTERVAL_SECONDS, antes do PIP e das legendas (que ficam fixos).
+# O recorte mantém 90% do quadro (972x1728, exatos 9:16) para o scale de volta
+# não introduzir SAR diferente de 1:1.
+FRAMING_INTERVAL_SECONDS: float = 3.5
+FRAMING_CROP_FRACTION: float = 0.9
+
+
+def build_framing_filter(
+    composition: ReactionCompositionSpec, input_label: str = "stage"
+) -> str:
+    """Crop + scale que muda o enquadramento do palco a cada intervalo.
+
+    Zoom de 1/FRAMING_CROP_FRACTION (~1.11x) com pan esquerda/centro/direita
+    ciclando a cada FRAMING_INTERVAL_SECONDS (expressão sobre o timestamp `t`
+    do frame). Entrada: stream do palco (``input_label``); saída: [framed] 1080x1920.
+    """
+    target_w = composition.target_width
+    target_h = composition.target_height
+    interval = FRAMING_INTERVAL_SECONDS
+    frac = FRAMING_CROP_FRACTION
+    return (
+        f"[{input_label}]"
+        f"crop=w='trunc(iw*{frac}/2)*2':h='trunc(ih*{frac}/2)*2':"
+        f"x='(iw-ow)*mod(floor(t/{interval}),3)/2':y='(ih-oh)/2',"
+        f"scale={target_w}:{target_h}[framed];"
+    )
 
 
 @dataclass(frozen=True)
@@ -202,8 +231,8 @@ def build_reaction_filter_complex(
         f"[1:v]scale={avatar_size}:{avatar_size}:force_original_aspect_ratio=decrease:flags=lanczos,format=rgba[pip];"
     )
     overlay_pip = (
-        f"overlay=W-w-{SafeZones9x16.AVATAR_MARGIN_RIGHT}:"
-        f"H-h-{SafeZones9x16.AVATAR_MARGIN_BOTTOM}:"
+        f"overlay={SafeZones9x16.AVATAR_MARGIN_LEFT}:"
+        f"{SafeZones9x16.AVATAR_MARGIN_TOP}:"
         f"shortest=1:format=yuv420:alpha=straight[composed];"
     )
     ass_filter = f"[composed]ass='{escaped_ass}':fontsdir='{escaped_fontsdir}'[vout]"
@@ -223,8 +252,9 @@ def build_reaction_filter_complex(
             f"setsar=1[bg];"
             f"[raw_fg]scale={target_w}:-2:flags=lanczos[fg];"
             f"[bg][fg]overlay=(W-w)/2:{SafeZones9x16.STAGE_FG_Y_TOP}[stage];"
+            f"{build_framing_filter(composition, 'stage')}"
             f"{avatar_filter}"
-            f"[stage][pip]{overlay_pip}"
+            f"[framed][pip]{overlay_pip}"
             f"{ass_filter}"
         )
 
@@ -241,8 +271,9 @@ def build_reaction_filter_complex(
             f"h='min({max_h},trunc({target_w}/a/2)*2)':"
             f"force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos[fg];"
             f"[bg][fg]overlay=(W-w)/2:{SafeZones9x16.STAGE_FG_Y_TOP}[stage];"
+            f"{build_framing_filter(composition, 'stage')}"
             f"{avatar_filter}"
-            f"[stage][pip]{overlay_pip}"
+            f"[framed][pip]{overlay_pip}"
             f"{ass_filter}"
         )
 
@@ -250,8 +281,9 @@ def build_reaction_filter_complex(
     return (
         f"[0:v]scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
         f"crop={target_w}:{target_h},setsar=1[bg];"
+        f"{build_framing_filter(composition, 'bg')}"
         f"{avatar_filter}"
-        f"[bg][pip]{overlay_pip}"
+        f"[framed][pip]{overlay_pip}"
         f"{ass_filter}"
     )
 
@@ -279,7 +311,7 @@ def build_full_avatar_filter_complex(
     return (
         f"[0:v]setsar=1[bg];"
         f"[1:v]scale={avatar_size}:{avatar_size}:force_original_aspect_ratio=decrease:flags=lanczos,format=rgba[avatar];"
-        f"[bg][avatar]overlay=(W-w)/2:(H-h)/2-150:shortest=1:format=yuv420:alpha=straight[composed];"
+        f"[bg][avatar]overlay=(W-w)/2:(H-h)/2-180:shortest=1:format=yuv420:alpha=straight[composed];"
         f"[composed]ass='{escaped_ass}':fontsdir='{escaped_fontsdir}'[vout]"
     )
 

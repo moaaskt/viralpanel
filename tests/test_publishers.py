@@ -137,6 +137,7 @@ def test_tiktok_publisher_single_chunk_and_status_polling(tmp_path):
         refresh_token=None,
         client_key=None,
         client_secret=None,
+        expires_at=time.time() + 7200,  # token válido: não herdar a expiração do .env real
         poll_interval=0,
     )
     captured_reqs = []
@@ -222,6 +223,7 @@ def test_tiktok_publisher_multi_chunk_respects_5mb_limit_and_final_chunk(tmp_pat
         refresh_token=None,
         client_key=None,
         client_secret=None,
+        expires_at=time.time() + 7200,  # token válido: não herdar a expiração do .env real
         chunk_size=min_chunk,
         poll_interval=0,
     )
@@ -277,6 +279,7 @@ def test_tiktok_publisher_errors_incomplete_failed_rate_limit_and_timeout(tmp_pa
         refresh_token=None,
         client_key=None,
         client_secret=None,
+        expires_at=time.time() + 7200,  # token válido: não herdar a expiração do .env real
         max_poll_attempts=2,
         poll_interval=0,
     )
@@ -740,6 +743,10 @@ def _make_tiktok_publisher(tmp_path, **overrides):
         refresh_token="tt_old_refresh",
         client_key="tt_client_key_1",
         client_secret="tt_client_secret_1",
+        # Token válido por padrão: sem expires_at explícito o publisher herdaria
+        # TIKTOK_TOKEN_EXPIRES_AT do .env real — e os testes passariam a
+        # depender do token real estar válido (quebrou quando ele expirou).
+        expires_at=time.time() + 7200,
         poll_interval=0,
         env_path=tmp_path / ".env",
     )

@@ -9,12 +9,15 @@ que é o que o resto do pipeline (Studio, Telegram, Publisher) já consome.
 """
 from __future__ import annotations
 
+import json
 import logging
+import re
+from collections.abc import Callable
 from pathlib import Path
 
 from viralpanel.config import get_settings
 from viralpanel.media.transcriber import TranscriptionResult
-from viralpanel.profiles.zunto_profile import ChannelProfile
+from viralpanel.profiles.zunto_profile import ChannelProfile, ScriptValidationError
 from viralpanel.scripting.gemini import (
     FallbackScriptWriter,
     FactualClaim,
@@ -49,6 +52,7 @@ ZUNTO_RESPONSE_SCHEMA = {
             },
         },
         "loop_line": {"type": "STRING"},
+        "audience_question": {"type": "STRING"},
         "full_narration": {"type": "STRING"},
         "metadata": {
             "type": "OBJECT",
@@ -83,7 +87,7 @@ ZUNTO_RESPONSE_SCHEMA = {
             "required": ["tiktok", "youtube", "instagram"],
         },
     },
-    "required": ["topic", "hook", "facts", "loop_line", "full_narration", "metadata"],
+    "required": ["topic", "hook", "facts", "loop_line", "audience_question", "full_narration", "metadata"],
 }
 
 
@@ -99,26 +103,40 @@ def load_default_zunto_profile() -> ChannelProfile:
     return ChannelProfile.load(cfg_path, prompt_path)
 
 
-def _strip_affixes(narration: str, hook: str, loop_line: str) -> str:
-    """Remove o gancho do início e a frase de loop do fim da narração corrida.
+def _strip_affixes(
+    narration: str, hook: str, loop_line: str, audience_question: str | None = None
+) -> str:
+    """Remove o gancho do início e a frase de loop + pergunta do fim da narração corrida.
 
-    A narração completa (``full_narration``) já contém gancho e loop; sem o corte,
-    o ``full_text`` do ``GeneratedScriptSchema`` repetiria os dois.
+    A narração completa (``full_narration``) já contém gancho, loop e pergunta;
+    sem o corte, o ``full_text`` do ``GeneratedScriptSchema`` repetiria os três.
+    A pergunta é a última frase falada, então é removida do fim antes do loop.
     """
     text = narration.strip()
     if hook and text.startswith(hook.strip()):
         text = text[len(hook.strip()):].strip(" \n-–—")
+    if audience_question and text.endswith(audience_question.strip()):
+        text = text[: -len(audience_question.strip())].strip(" \n-–—")
     if loop_line and text.endswith(loop_line.strip()):
         text = text[: -len(loop_line.strip())].strip(" \n-–—")
     return text
 
 
-def _map_to_generated(profile: ChannelProfile, data: dict) -> GeneratedScriptSchema:
-    """Mapeia o JSON validado do perfil para o schema que o pipeline consome."""
+def _map_to_generated(
+    profile: ChannelProfile,
+    data: dict,
+    verification: dict[str, dict] | None = None,
+) -> GeneratedScriptSchema:
+    """Mapeia o JSON validado do perfil para o schema que o pipeline consome.
+
+    ``verification`` (quando presente) traz o resultado da checagem de cada fato
+    (``FactVerifier``): fato confirmado vira ``verification_status="verified"``;
+    sem verificação ou com veredicto incerto, ``"unverified"``.
+    """
     hook = data["hook"]
     loop_line = data["loop_line"]
     narration = data["full_narration"]
-    body = _strip_affixes(narration, hook, loop_line)
+    body = _strip_affixes(narration, hook, loop_line, data.get("audience_question"))
     if len(body) < 20:  # o modelo não seguiu o formato; usa os fatos como corpo
         body = "\n\n".join(f["text"] for f in data["facts"])
 
@@ -127,23 +145,122 @@ def _map_to_generated(profile: ChannelProfile, data: dict) -> GeneratedScriptSch
     estimated = max(min_s, min(max_s, words / 2.5))
     estimated = max(10.0, min(75.0, estimated))
 
+    claims = []
+    verification_summary = []
+    for f in data["facts"]:
+        result = (verification or {}).get(f["text"], {})
+        verdict = result.get("verdict", "uncertain")
+        status = "verified" if verdict == "confirmed" else "unverified"
+        # Fonte do verificador só vale quando o fato foi confirmado; caso
+        # contrário, mantém a fonte citada pelo roteirista.
+        source_ref = (
+            result.get("source") or f.get("source")
+            if verdict == "confirmed"
+            else f.get("source")
+        )
+        claims.append(
+            FactualClaim(
+                claim=f["text"],
+                source_reference=source_ref,
+                verification_status=status,
+            )
+        )
+        if verification is not None:
+            verification_summary.append(
+                {
+                    "claim": f["text"],
+                    "verdict": verdict,
+                    "source": source_ref,
+                    "notes": result.get("notes", ""),
+                }
+            )
+    profile_data = (
+        {**data, "fact_verification": verification_summary}
+        if verification is not None
+        else data
+    )
+
     return GeneratedScriptSchema(
         theme=data["topic"],
         hook=hook,
         body=body,
         closing_thought=loop_line,
-        cta=None,
+        cta=data.get("audience_question"),
         estimated_duration_seconds=estimated,
-        factual_claims=[
-            FactualClaim(
-                claim=f["text"],
-                source_reference=f.get("source"),
-                verification_status="extracted_from_transcript",
-            )
-            for f in data["facts"]
-        ],
-        profile_data=data,
+        factual_claims=claims,
+        profile_data=profile_data,
     )
+
+
+# Regra Zunto (2026-12-11): conferir o fato em fonte confiável ANTES de gerar.
+VERIFICATION_PROMPT_TEMPLATE = """\
+Você é um verificador de fatos cético. Avalie a afirmação abaixo usando seu
+conhecimento de fontes confiáveis (NASA, universidades, periódicos científicos,
+enciclopédias, órgãos oficiais). Responda SOMENTE com JSON válido, sem markdown:
+{{"verdict": "confirmed" | "uncertain" | "false", "source": "<fonte confiável que confirma a afirmação, ou a fonte citada se ela for confiável>", "notes": "<justificativa curta em pt-BR>"}}
+
+Afirmação: {claim}
+Fonte citada pelo roteirista: {source}
+"""
+
+
+class FactVerifier:
+    """Verifica cada fato do roteiro ANTES da geração, via um segundo chamado ao LLM.
+
+    Limitação honesta: é uma checagem cruzada por LLM usando os provedores já
+    existentes (Gemini/Groq), NÃO uma consulta independente à fonte citada —
+    o pipeline não tem API de busca. A exigência de fonte confiável nomeada +
+    a validação do perfil é a outra metade da regra 5.
+    """
+
+    def __init__(self, call: Callable[[str], str]):
+        self._call = call
+
+    def verify(self, claim: str, source: str | None = None) -> dict:
+        """Retorna {verdict, source, notes}; falha técnica vira 'uncertain'."""
+        prompt = VERIFICATION_PROMPT_TEMPLATE.format(
+            claim=claim, source=source or "(não informada)"
+        )
+        try:
+            raw = self._call(prompt)
+        except Exception as e:
+            logger.warning("Verificação do fato falhou tecnicamente (%s); tratando como incerta.", e)
+            return {"verdict": "uncertain", "source": source, "notes": f"erro técnico na verificação: {e}"}
+        clean = re.sub(r"```(?:json)?", "", raw).strip()
+        try:
+            data = json.loads(clean)
+        except json.JSONDecodeError:
+            logger.warning("Verificação do fato retornou JSON inválido; tratando como incerta.")
+            return {"verdict": "uncertain", "source": source, "notes": "resposta de verificação inválida"}
+        verdict = str(data.get("verdict", "uncertain")).strip().lower()
+        if verdict not in ("confirmed", "uncertain", "false"):
+            verdict = "uncertain"
+        return {
+            "verdict": verdict,
+            "source": data.get("source") or source,
+            "notes": str(data.get("notes") or ""),
+        }
+
+
+def _verify_facts(verifier: FactVerifier | None, data: dict) -> dict | None:
+    """Verifica cada fato do roteiro; fato refutado ('false') rejeita o roteiro.
+
+    Sem verificador (modo mock), retorna None e os fatos ficam 'unverified'.
+    """
+    if verifier is None:
+        return None
+    results: dict[str, dict] = {}
+    for fact in data.get("facts", []):
+        result = verifier.verify(fact["text"], fact.get("source"))
+        if result["verdict"] == "false":
+            raise ScriptValidationError(
+                f"fato refutado na verificação: {fact['text'][:120]} "
+                f"(fonte citada: {fact.get('source')})"
+            )
+        if result["verdict"] == "uncertain":
+            logger.warning("Fato sem confirmação (unverified): %s", fact["text"][:120])
+        results[fact["text"]] = result
+    return results
 
 
 class ZuntoGeminiScriptWriter(GeminiScriptWriter):
@@ -160,6 +277,7 @@ class ZuntoGeminiScriptWriter(GeminiScriptWriter):
         super().__init__(api_key=api_key, model=model, timeout=timeout, max_retries=max_retries)
         self.profile = profile or load_default_zunto_profile()
         self.response_schema = ZUNTO_RESPONSE_SCHEMA
+        self.verifier: FactVerifier | None = None
 
     def build_prompt(
         self, transcription: TranscriptionResult, fallback_context: str = ""
@@ -184,7 +302,8 @@ class ZuntoGeminiScriptWriter(GeminiScriptWriter):
         prompt = self.build_prompt(transcription, fallback_context=fallback_context)
         raw_json = self._call(prompt)
         data = self.profile.parse_script(raw_json)
-        return _map_to_generated(self.profile, data)
+        verification = _verify_facts(self.verifier, data)
+        return _map_to_generated(self.profile, data, verification)
 
 
 class ZuntoGroqScriptWriter(GroqScriptWriter):
@@ -200,6 +319,7 @@ class ZuntoGroqScriptWriter(GroqScriptWriter):
     ):
         super().__init__(api_key=api_key, model=model, timeout=timeout, max_retries=max_retries)
         self.profile = profile or load_default_zunto_profile()
+        self.verifier: FactVerifier | None = None
 
     def build_system_message(self) -> str:
         return (
@@ -229,7 +349,8 @@ class ZuntoGroqScriptWriter(GroqScriptWriter):
         prompt = self.build_user_prompt(transcription, fallback_context=fallback_context)
         raw_json = self._call(prompt)
         data = self.profile.parse_script(raw_json)
-        return _map_to_generated(self.profile, data)
+        verification = _verify_facts(self.verifier, data)
+        return _map_to_generated(self.profile, data, verification)
 
 
 def create_zunto_script_writer(profile: ChannelProfile | None = None) -> ScriptWriter:
@@ -272,5 +393,16 @@ def create_zunto_script_writer(profile: ChannelProfile | None = None) -> ScriptW
                 "ou ative explicitamente PIPELINE_MOCK_MODE=true para testes simulados."
             )
         return FallbackScriptWriter()
+
+    # Regra 5: verificação cruzada — roteiros do Gemini são verificados pelo Groq
+    # e vice-versa; com um único provedor, o segundo chamado usa o mesmo modelo.
+    gemini_writers = [w for w in writers if isinstance(w, ZuntoGeminiScriptWriter)]
+    groq_writers = [w for w in writers if isinstance(w, ZuntoGroqScriptWriter)]
+    for w in gemini_writers:
+        verifier_call = groq_writers[0]._call if groq_writers else w._call
+        w.verifier = FactVerifier(verifier_call)
+    for w in groq_writers:
+        verifier_call = gemini_writers[0]._call if gemini_writers else w._call
+        w.verifier = FactVerifier(verifier_call)
 
     return FallbackScriptWriter(writers=writers)

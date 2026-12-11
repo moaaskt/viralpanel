@@ -11,6 +11,7 @@ from viralpanel.media.transcriber import TranscriptionResult, TranscriptionSegme
 from viralpanel.profiles.zunto_profile import ChannelProfile, ScriptValidationError
 from viralpanel.scripting.gemini import FallbackScriptWriter, GeneratedScriptSchema
 from viralpanel.scripting.zunto import (
+    FactVerifier,
     ZuntoGeminiScriptWriter,
     ZuntoGroqScriptWriter,
     create_zunto_script_writer,
@@ -33,11 +34,13 @@ def sample_profile_json() -> dict:
             },
         ],
         "loop_line": "E tudo isso começa com uma vaca que só queria a melhor amiga por perto.",
+        "audience_question": "E você, já viu uma vaca com melhor amiga?",
         "full_narration": (
             "Você sabia que uma vaca tem uma melhor amiga? "
             "Vacas formam laços fortes e escolhem uma melhor amiga no rebanho. "
             "Separada dela, a vaca fica estressada e produz menos leite. "
-            "E tudo isso começa com uma vaca que só queria a melhor amiga por perto."
+            "E tudo isso começa com uma vaca que só queria a melhor amiga por perto. "
+            "E você, já viu uma vaca com melhor amiga?"
         ),
         "metadata": {
             "tiktok": {
@@ -160,6 +163,33 @@ def test_parse_script_rejects_missing_loop(profile):
         profile.parse_script(json.dumps(bad))
 
 
+def test_parse_script_rejects_missing_audience_question(profile):
+    bad = sample_profile_json()
+    del bad["audience_question"]
+    with pytest.raises(ScriptValidationError, match="sem pergunta ao público"):
+        profile.parse_script(json.dumps(bad))
+
+
+def test_parse_script_rejects_audience_question_without_question_mark(profile):
+    bad = sample_profile_json()
+    bad["audience_question"] = "E você, já viu uma vaca com melhor amiga"
+    bad["full_narration"] = bad["full_narration"].replace(
+        "E você, já viu uma vaca com melhor amiga?",
+        "E você, já viu uma vaca com melhor amiga",
+    )
+    with pytest.raises(ScriptValidationError, match="sem '\\?' no fim"):
+        profile.parse_script(json.dumps(bad))
+
+
+def test_parse_script_rejects_narration_not_ending_with_audience_question(profile):
+    bad = sample_profile_json()
+    bad["full_narration"] = bad["full_narration"].replace(
+        " E você, já viu uma vaca com melhor amiga?", ""
+    )
+    with pytest.raises(ScriptValidationError, match="não termina com a pergunta"):
+        profile.parse_script(json.dumps(bad))
+
+
 def test_parse_script_rejects_missing_platform_metadata(profile):
     bad = sample_profile_json()
     del bad["metadata"]["youtube"]
@@ -224,15 +254,17 @@ def test_map_to_generated_does_not_duplicate_hook_or_loop(profile):
     assert generated.theme == "animais"
     assert generated.hook == data["hook"]
     assert generated.closing_thought == data["loop_line"]
-    assert generated.cta is None
+    assert generated.cta == data["audience_question"]
     assert len(generated.factual_claims) == 1
     assert generated.factual_claims[0].source_reference == "Universidade de Northampton"
     assert 30 <= generated.estimated_duration_seconds <= 45
     assert generated.profile_data is not None
     assert generated.profile_data["metadata"]["youtube"]["title"].startswith("🐄")
-    # gancho e loop aparecem uma única vez no texto falado
+    # gancho, loop e pergunta aparecem uma única vez no texto falado
     assert generated.full_text.count(generated.hook) == 1
     assert generated.full_text.count(generated.closing_thought) == 1
+    assert generated.full_text.count(generated.cta) == 1
+    assert generated.full_text.strip().endswith(generated.cta)
 
 
 def test_zunto_gemini_writer_generate_with_mocked_call(profile, transcription, monkeypatch):
@@ -279,3 +311,90 @@ def test_create_zunto_script_writer_without_keys_raises(monkeypatch):
     monkeypatch.setattr("viralpanel.scripting.zunto.get_settings", lambda: fake)
     with pytest.raises(RuntimeError, match="Nenhum provedor de IA real configurado"):
         create_zunto_script_writer()
+
+
+# ---- Regra 5: verificação do fato antes de gerar ----
+
+def _writer_with_fake_verifier(profile, monkeypatch, verdict, source="NASA"):
+    """Roteirista Gemini com _call mockado (roteiro) + verificador fake."""
+    writer = ZuntoGeminiScriptWriter(profile=profile, api_key="test-key")
+    monkeypatch.setattr(writer, "_call", lambda prompt: json.dumps(sample_profile_json()))
+    writer.verifier = FactVerifier(
+        lambda prompt: json.dumps({"verdict": verdict, "source": source, "notes": "teste"})
+    )
+    return writer
+
+
+def test_fact_verifier_confirmed_marks_verified(profile, transcription, monkeypatch):
+    writer = _writer_with_fake_verifier(profile, monkeypatch, "confirmed")
+    generated = writer.generate(transcription)
+    claim = generated.factual_claims[0]
+    assert claim.verification_status == "verified"
+    assert claim.source_reference == "NASA"
+    assert generated.profile_data["fact_verification"][0]["verdict"] == "confirmed"
+    preview = profile.approval_preview(generated.profile_data)
+    assert "VERIFICAÇÃO" in preview
+    assert "confirmed" in preview
+    assert "NASA" in preview
+
+
+def test_fact_verifier_uncertain_keeps_unverified(profile, transcription, monkeypatch):
+    writer = _writer_with_fake_verifier(profile, monkeypatch, "uncertain")
+    generated = writer.generate(transcription)
+    claim = generated.factual_claims[0]
+    assert claim.verification_status == "unverified"
+    # sem fonte confirmada, mantém a fonte citada pelo roteirista
+    assert claim.source_reference == "Universidade de Northampton"
+
+
+def test_fact_verifier_false_rejects_script(profile, transcription, monkeypatch):
+    writer = _writer_with_fake_verifier(profile, monkeypatch, "false")
+    with pytest.raises(ScriptValidationError, match="refutado"):
+        writer.generate(transcription)
+
+
+def test_fact_verifier_invalid_json_treated_as_uncertain():
+    verifier = FactVerifier(lambda prompt: "não é json")
+    result = verifier.verify("A Lua se afasta 3,8 cm por ano.", "NASA")
+    assert result["verdict"] == "uncertain"
+
+
+def test_fact_verifier_technical_error_treated_as_uncertain():
+    def _boom(prompt):
+        raise RuntimeError("provedor fora do ar")
+
+    verifier = FactVerifier(_boom)
+    result = verifier.verify("A Lua se afasta 3,8 cm por ano.", "NASA")
+    assert result["verdict"] == "uncertain"
+
+
+def test_generate_without_verifier_keeps_unverified(profile, transcription, monkeypatch):
+    writer = ZuntoGeminiScriptWriter(profile=profile, api_key="test-key")
+    monkeypatch.setattr(writer, "_call", lambda prompt: json.dumps(sample_profile_json()))
+    assert writer.verifier is None  # modo mock / sem verificador
+    generated = writer.generate(transcription)
+    assert generated.factual_claims[0].verification_status == "unverified"
+    assert "fact_verification" not in generated.profile_data
+
+
+def test_create_zunto_script_writer_wires_cross_verification(monkeypatch):
+    fake = SimpleNamespace(
+        gemini_api_key="fake-gemini-key",
+        gemini_model="gemini-3.5-flash",
+        gemini_fallback_model="gemini-3.5-flash-lite",
+        groq_api_key="fake-groq-key",
+        groq_model="llama-3.3-70b-versatile",
+        pipeline_mock_mode=False,
+    )
+    monkeypatch.setattr("viralpanel.scripting.zunto.get_settings", lambda: fake)
+    writer = create_zunto_script_writer()
+    assert isinstance(writer, FallbackScriptWriter)
+    assert len(writer.writers) == 3
+    gemini_writers = [w for w in writer.writers if isinstance(w, ZuntoGeminiScriptWriter)]
+    groq_writers = [w for w in writer.writers if isinstance(w, ZuntoGroqScriptWriter)]
+    assert len(gemini_writers) == 2 and len(groq_writers) == 1
+    for w in gemini_writers:
+        assert w.verifier is not None
+        assert w.verifier._call == groq_writers[0]._call  # Gemini verificado pelo Groq
+    assert groq_writers[0].verifier is not None
+    assert groq_writers[0].verifier._call == gemini_writers[0]._call  # Groq verificado pelo Gemini

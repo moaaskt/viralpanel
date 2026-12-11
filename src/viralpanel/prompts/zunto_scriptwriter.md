@@ -9,10 +9,11 @@ Regras — UM fato por vídeo, só um, nesta estrutura:
 - Gancho (0–2s): o fato, em UMA frase em forma de pergunta ("Você sabia que...?"). Proibido abrir com: {banned_openers}.
 - Explicação/mecanismo: Exatamente {facts_per_video} fato — explique o mecanismo em 2–3 frases curtas.
 - Consequência: a consequência surpreendente do fato, com um número ou comparação concreta.
-- Fechamento em LOOP: a última frase é de admiração e emenda na primeira (gancho).
+- Fechamento em LOOP: uma frase de admiração que emenda na primeira (gancho).
+- Pergunta ao público: a ÚLTIMA frase do vídeo é uma pergunta direta ao público sobre o fato ("E você, ...?", "Qual te surpreendeu mais?"), para gerar comentário e fazer reassistir. A narração termina com ela — nada vem depois da pergunta.
 - Frases com no máximo {max_words_per_sentence} palavras (a legenda é palavra por palavra).
 - Duração falada entre {min_s} e {max_s} segundos.
-- Só use fatos verdadeiros e verificáveis, com uma fonte confiável para o fato. Se não tiver certeza, troque o fato.
+- Só use fatos verdadeiros e verificáveis, com uma fonte confiável específica e nomeada para o fato (ex.: NASA, universidade, revista científica — nunca "estudos dizem" ou fonte genérica). Se não tiver certeza, troque o fato.
 - Marcações de cena entre colchetes: [BALÃO: "..."], [OLHOS ESBUGALHADOS].
 
 Tema sugerido: {topic}
@@ -24,7 +25,8 @@ Responda SOMENTE com JSON válido, sem markdown, neste formato:
   "hook": "...",
   "facts": [{{"n": 1, "text": "...", "scene": "...", "source": "..."}}],
   "loop_line": "...",
-  "full_narration": "texto corrido exatamente como será falado",
+  "audience_question": "pergunta direta ao público, terminada com '?', que é a última frase falada",
+  "full_narration": "texto corrido exatamente como será falado, terminando com a pergunta ao público",
   "metadata": {{
     "tiktok":    {{"caption": "...", "hashtags": ["..."]}},
     "youtube":   {{"title": "até 60 caracteres + 1 emoji", "description": "...", "hashtags": ["#shorts", "..."]}},

@@ -70,6 +70,14 @@ class ChannelProfile:
             errors.append("fato sem fonte")
         if s["require_loop_ending"] and not data.get("loop_line"):
             errors.append("sem frase de loop")
+        if s.get("require_audience_question"):
+            question = str(data.get("audience_question") or "").strip()
+            if not question:
+                errors.append("sem pergunta ao público")
+            elif not question.endswith("?"):
+                errors.append("pergunta ao público sem '?' no fim")
+            elif not str(data.get("full_narration") or "").strip().endswith(question):
+                errors.append("narração não termina com a pergunta ao público")
         for k in ("tiktok", "youtube", "instagram"):
             if k not in data.get("metadata", {}):
                 errors.append(f"metadata sem {k}")
@@ -129,9 +137,17 @@ class ChannelProfile:
     def approval_preview(script: dict) -> str:
         m = script["metadata"]
         facts = "\n".join(f"{f['n']}. {f['text']} — fonte: {f['source']}" for f in script["facts"])
+        verification = ""
+        if script.get("fact_verification"):
+            ver_lines = []
+            for v in script["fact_verification"]:
+                mark = "✓" if v.get("verdict") == "confirmed" else "?"
+                ver_lines.append(f"{mark} {v.get('verdict')}: {v.get('source') or '—'}")
+            verification = "\n\nVERIFICAÇÃO:\n" + "\n".join(ver_lines)
         return (
             f"🎬 PAUTA: {script['topic']}\n\n"
-            f"GANCHO: {script['hook']}\n\n{facts}\n\nLOOP: {script['loop_line']}\n\n"
+            f"GANCHO: {script['hook']}\n\n{facts}{verification}\n\nLOOP: {script['loop_line']}\n\n"
+            f"PERGUNTA: {script.get('audience_question', '')}\n\n"
             f"📱 TikTok: {m['tiktok']['caption']} {' '.join(m['tiktok'].get('hashtags', []))}\n"
             f"▶️ YouTube: {m['youtube']['title']}\n"
             f"📸 Instagram: {m['instagram']['caption']}\n"

@@ -512,9 +512,9 @@ def test_composed_avatar_transparency_and_no_leak(tmp_path: Path):
         idx = (y * 1080 + x) * 3
         return ref_bytes[idx], ref_bytes[idx + 1], ref_bytes[idx + 2]
 
-    # Avatar bounding box calibrada: SafeZones9x16 (X=680..940, Y=1360..1620)
-    box_x0 = SafeZones9x16.WIDTH - SafeZones9x16.AVATAR_SIZE - SafeZones9x16.AVATAR_MARGIN_RIGHT
-    box_y0 = SafeZones9x16.HEIGHT - SafeZones9x16.AVATAR_SIZE - SafeZones9x16.AVATAR_MARGIN_BOTTOM
+    # Avatar bounding box calibrada: SafeZones9x16 (X=48..308, Y=250..510)
+    box_x0 = SafeZones9x16.AVATAR_MARGIN_LEFT
+    box_y0 = SafeZones9x16.AVATAR_MARGIN_TOP
     box_x1 = box_x0 + SafeZones9x16.AVATAR_SIZE
     box_y1 = box_y0 + SafeZones9x16.AVATAR_SIZE
     corners = [
@@ -589,8 +589,8 @@ def test_avatar_yellow_border_integrity_h264(tmp_path: Path):
         return raw_bytes[idx], raw_bytes[idx + 1], raw_bytes[idx + 2]
 
     # Centro do avatar no frame 1080x1920 conforme SafeZones9x16
-    box_x0 = SafeZones9x16.WIDTH - SafeZones9x16.AVATAR_SIZE - SafeZones9x16.AVATAR_MARGIN_RIGHT
-    box_y0 = SafeZones9x16.HEIGHT - SafeZones9x16.AVATAR_SIZE - SafeZones9x16.AVATAR_MARGIN_BOTTOM
+    box_x0 = SafeZones9x16.AVATAR_MARGIN_LEFT
+    box_y0 = SafeZones9x16.AVATAR_MARGIN_TOP
     cx = box_x0 + SafeZones9x16.AVATAR_SIZE // 2
     cy = box_y0 + SafeZones9x16.AVATAR_SIZE // 2
     r_mid = (SafeZones9x16.AVATAR_SIZE / 2.0) - 3.0
@@ -666,8 +666,8 @@ def test_avatar_no_green_artifacts_synthetic(tmp_path: Path):
         return raw_bytes[idx], raw_bytes[idx + 1], raw_bytes[idx + 2]
 
     # Região inferior do busto do avatar padrão calibrada via SafeZones9x16
-    box_x0 = SafeZones9x16.WIDTH - SafeZones9x16.AVATAR_SIZE - SafeZones9x16.AVATAR_MARGIN_RIGHT
-    box_y0 = SafeZones9x16.HEIGHT - SafeZones9x16.AVATAR_SIZE - SafeZones9x16.AVATAR_MARGIN_BOTTOM
+    box_x0 = SafeZones9x16.AVATAR_MARGIN_LEFT
+    box_y0 = SafeZones9x16.AVATAR_MARGIN_TOP
     box_x1 = box_x0 + SafeZones9x16.AVATAR_SIZE
     box_y1 = box_y0 + SafeZones9x16.AVATAR_SIZE
     green_artifact_pixels = []
@@ -685,15 +685,14 @@ def test_avatar_no_green_artifacts_synthetic(tmp_path: Path):
 
 
 def test_subtitle_avatar_clearance_and_multi_line_safe_zones(tmp_path: Path):
-    """Valida empiricamente que legendas no terço inferior preservam separação horizontal >= 24px ao avatar e safe zones."""
+    """Valida empiricamente que legendas preservam folga >= 24px até a borda direita
+    da área segura (x<=920) e ficam dentro da zona [1200, 1390], longe do avatar top-left."""
     if shutil.which("ffmpeg") is None:
         pytest.skip("FFmpeg necessário para validação de safe zones de legenda")
 
     resolved_font = resolve_typography_font()
     escaped_fontsdir = str(resolved_font.fonts_dir).replace("\\", "/").replace(":", "\\:")
-    avatar_left_x = (
-        SafeZones9x16.WIDTH - SafeZones9x16.AVATAR_SIZE - SafeZones9x16.AVATAR_MARGIN_RIGHT
-    )  # 680
+    right_edge_max = SafeZones9x16.SAFE_ZONE_RIGHT_EDGE_MAX  # 920
 
     test_cases = [
         ("FOCO TOTAL", "1_linha"),
@@ -743,18 +742,18 @@ def test_subtitle_avatar_clearance_and_multi_line_safe_zones(tmp_path: Path):
         min_x = min(box_x_coords)
         max_x = max(box_x_coords)
 
-        # 1. Separação física horizontal estrita até o Avatar (X_avatar_min = 680px, folga >= 24px)
-        horizontal_clearance = avatar_left_x - max_x
-        assert horizontal_clearance >= 24, (
-            f"Caso {label}: folga horizontal até o avatar deve ser >= 24px. "
-            f"Direita da legenda: X={max_x}, Avatar: X={avatar_left_x}, Folga={horizontal_clearance}px"
+        # 1. Folga física até a borda direita da área segura (x=920, folga >= 24px)
+        right_clearance = right_edge_max - max_x
+        assert right_clearance >= 24, (
+            f"Caso {label}: folga até a borda direita da área segura deve ser >= 24px. "
+            f"Direita da legenda: X={max_x}, limite: X={right_edge_max}, Folga={right_clearance}px"
         )
 
-        # 2. Respeito ao cabeçalho e barra inferior mobile
+        # 2. Respeito ao cabeçalho e à área segura inferior (base <= 1400)
         assert min_y >= SafeZones9x16.TOP_MARGIN, (
             f"Caso {label}: legenda invadiu a safe zone superior. Topo: Y={min_y} < {SafeZones9x16.TOP_MARGIN}"
         )
-        assert max_y <= SafeZones9x16.HEIGHT - SafeZones9x16.AVATAR_MARGIN_BOTTOM, (
+        assert max_y <= SafeZones9x16.SAFE_ZONE_BOTTOM, (
             f"Caso {label}: legenda invadiu a safe zone inferior. Base: Y={max_y}"
         )
 
@@ -1142,7 +1141,6 @@ def test_all_individual_active_word_highlight_events_never_exceed_two_rendered_l
 
     event_texts, shark_stats = _render_ass_events_one_frame_each(shark_ass, tmp_path, "shark61")
     assert len(shark_stats) == 61
-    avatar_left_x = SafeZones9x16.WIDTH - SafeZones9x16.AVATAR_SIZE - SafeZones9x16.AVATAR_MARGIN_RIGHT  # 680
 
     for idx, (ev_txt, st) in enumerate(zip(event_texts, shark_stats)):
         assert 1 <= st["line_count"] <= 2, (
@@ -1150,10 +1148,10 @@ def test_all_individual_active_word_highlight_events_never_exceed_two_rendered_l
         )
         assert ev_txt.count("\\N") <= 1
         _, max_x, min_y, max_y = st["box_bounds"]
-        assert min_y >= SafeZones9x16.SUBTITLE_Y_MIN, f"Evento #{idx} invadiu topo {min_y} < 1400: {ev_txt!r}"
-        assert max_y <= SafeZones9x16.SUBTITLE_Y_MAX, f"Evento #{idx} invadiu base {max_y} > 1580: {ev_txt!r}"
-        assert max_x <= 656 and (avatar_left_x - max_x) >= 24, (
-            f"Evento #{idx} violou folga horizontal (max_x={max_x}): {ev_txt!r}"
+        assert min_y >= SafeZones9x16.SUBTITLE_Y_MIN, f"Evento #{idx} invadiu topo {min_y} < 1200: {ev_txt!r}"
+        assert max_y <= SafeZones9x16.SUBTITLE_Y_MAX, f"Evento #{idx} invadiu base {max_y} > 1390: {ev_txt!r}"
+        assert max_x <= 656 and (SafeZones9x16.SAFE_ZONE_RIGHT_EDGE_MAX - max_x) >= 24, (
+            f"Evento #{idx} violou folga até a borda direita (max_x={max_x}): {ev_txt!r}"
         )
 
     # Cenário misto: frases curtas, médias, longas e palavra extrema indivisível (Active Word Highlight + proporcional)
@@ -1189,7 +1187,7 @@ def test_all_individual_active_word_highlight_events_never_exceed_two_rendered_l
             _, max_x, min_y, max_y = st["box_bounds"]
             assert min_y >= SafeZones9x16.SUBTITLE_Y_MIN
             assert max_y <= SafeZones9x16.SUBTITLE_Y_MAX
-            assert max_x <= 656 and (avatar_left_x - max_x) >= 24
+            assert max_x <= 656 and (SafeZones9x16.SAFE_ZONE_RIGHT_EDGE_MAX - max_x) >= 24
 
 
 

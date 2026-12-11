@@ -63,19 +63,29 @@ class SafeZones9x16:
     RIGHT_MARGIN: Final[int] = 140     # Evitar botões de like, comentários, salvar e compartilhar
     LEFT_MARGIN: Final[int] = 48       # Margem lateral esquerda segura base
 
-    # Zonas calibradas de legendas no terço inferior (Phase 13.3)
-    # MarginL=80, MarginR=440 confinam texto em X in [80, 640] e caixa com padding<=656px
-    SUBTITLE_MARGIN_V: Final[int] = 365
+    # Área segura oficial (especificação do Moacir, 2026-12-11, 1080x1920):
+    # legendas e selo ficam ENTRE as alturas 250 e 1400 e a pelo menos 160px
+    # da borda direita (a borda direita de qualquer legenda ou selo não passa de x=920).
+    SAFE_ZONE_TOP: Final[int] = 250
+    SAFE_ZONE_BOTTOM: Final[int] = 1400
+    SAFE_ZONE_RIGHT_EDGE_MAX: Final[int] = 920
+
+    # Zonas calibradas de legendas — acima da faixa de descrição do TikTok/Shorts
+    # (y >= 1500) e abaixo do palco (y <= 1140). MarginV=550 -> texto com base em
+    # y=1370; caixa opaca (outline 16) em Y ~[1215, 1386], dentro da área segura.
+    # Y_MIN/Y_MAX são os limites defensivos da caixa medida (ver test_branding.py).
+    SUBTITLE_MARGIN_V: Final[int] = 550
     SUBTITLE_MARGIN_RIGHT: Final[int] = 440
     SUBTITLE_MARGIN_LEFT: Final[int] = 80
-    SUBTITLE_Y_MIN: Final[int] = 1400
-    SUBTITLE_Y_MAX: Final[int] = 1580
+    SUBTITLE_Y_MIN: Final[int] = 1200
+    SUBTITLE_Y_MAX: Final[int] = 1390
 
-    # Avatar Reaction: Canto inferior direito livre da coluna de botões (X<=940) e barra (Y<=1620)
-    # Bounding box: X in [680, 940], Y in [1360, 1620]
+    # Avatar Reaction: canto SUPERIOR ESQUERDO — fora da coluna de botões
+    # (x >= 940), da faixa de descrição (y >= 1500) e das abas do topo (y < 220).
+    # Bounding box: X in [48, 308], Y in [250, 510], dentro da área segura [250, 1400].
     AVATAR_SIZE: Final[int] = 260
-    AVATAR_MARGIN_RIGHT: Final[int] = 140
-    AVATAR_MARGIN_BOTTOM: Final[int] = 300
+    AVATAR_MARGIN_LEFT: Final[int] = 48
+    AVATAR_MARGIN_TOP: Final[int] = 250
 
     # Palco Cinematic Backdrop (foreground + plano de fundo desfocado)
     STAGE_FG_Y_TOP: Final[int] = 240

@@ -28,8 +28,8 @@ class AvatarConfig:
     crop_mode: Literal["circle_alpha", "native_rgba"] = "circle_alpha"
     border_color: str = ZuntoPalette.IMPACT_YELLOW
     border_width: int = 6
-    overlay_x_expr: str = f"W-w-{SafeZones9x16.AVATAR_MARGIN_RIGHT}"
-    overlay_y_expr: str = f"H-h-{SafeZones9x16.AVATAR_MARGIN_BOTTOM}"
+    overlay_x_expr: str = f"{SafeZones9x16.AVATAR_MARGIN_LEFT}"
+    overlay_y_expr: str = f"{SafeZones9x16.AVATAR_MARGIN_TOP}"
     enable_waveform: bool = False
     waveform_color: str = "#FACC15@0.85"
 
