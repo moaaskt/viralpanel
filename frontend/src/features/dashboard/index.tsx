@@ -234,7 +234,7 @@ export function Dashboard() {
         {/* ROW 1: 4 Key Performance Metric Cards */}
         <div className='grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5 lg:gap-6'>
           {/* Card 1: Vídeos Minerados */}
-          <Card className='rounded-xl border border-border/80 bg-card shadow-xs transition-all duration-200 hover:shadow-sm'>
+          <Card className='rounded-xl border border-border/80 bg-card shadow-xs transition-shadow duration-200 hover:shadow-sm'>
             <CardHeader className='flex flex-row items-center justify-between p-5 pb-2 space-y-0'>
               <span className='text-xs font-bold uppercase tracking-wider text-muted-foreground'>
                 Vídeos Minerados
@@ -244,7 +244,7 @@ export function Dashboard() {
               </div>
             </CardHeader>
             <CardContent className='p-5 pt-1'>
-              <div className='text-3xl font-extrabold tracking-tight text-foreground'>
+              <div className='text-3xl font-extrabold tracking-tight text-foreground tabular-nums'>
                 {stats?.total_videos ?? 0}
               </div>
               <p className='mt-1 text-xs text-muted-foreground'>
@@ -254,7 +254,7 @@ export function Dashboard() {
           </Card>
 
           {/* Card 2: Roteiros Criados */}
-          <Card className='rounded-xl border border-border/80 bg-card shadow-xs transition-all duration-200 hover:shadow-sm'>
+          <Card className='rounded-xl border border-border/80 bg-card shadow-xs transition-shadow duration-200 hover:shadow-sm'>
             <CardHeader className='flex flex-row items-center justify-between p-5 pb-2 space-y-0'>
               <span className='text-xs font-bold uppercase tracking-wider text-muted-foreground'>
                 Roteiros Criados
@@ -264,7 +264,7 @@ export function Dashboard() {
               </div>
             </CardHeader>
             <CardContent className='p-5 pt-1'>
-              <div className='text-3xl font-extrabold tracking-tight text-foreground'>
+              <div className='text-3xl font-extrabold tracking-tight text-foreground tabular-nums'>
                 {stats?.total_scripts ?? 0}
               </div>
               <p className='mt-1 text-xs text-muted-foreground'>
@@ -274,7 +274,7 @@ export function Dashboard() {
           </Card>
 
           {/* Card 3: Publicações Concluídas */}
-          <Card className='rounded-xl border border-border/80 bg-card shadow-xs transition-all duration-200 hover:shadow-sm'>
+          <Card className='rounded-xl border border-border/80 bg-card shadow-xs transition-shadow duration-200 hover:shadow-sm'>
             <CardHeader className='flex flex-row items-center justify-between p-5 pb-2 space-y-0'>
               <span className='text-xs font-bold uppercase tracking-wider text-muted-foreground'>
                 Publicações Concluídas
@@ -284,7 +284,7 @@ export function Dashboard() {
               </div>
             </CardHeader>
             <CardContent className='p-5 pt-1'>
-              <div className='text-3xl font-extrabold tracking-tight text-foreground'>
+              <div className='text-3xl font-extrabold tracking-tight text-foreground tabular-nums'>
                 {stats?.total_publications ?? 0}
               </div>
               <p className='mt-1 text-xs text-muted-foreground'>
@@ -294,7 +294,7 @@ export function Dashboard() {
           </Card>
 
           {/* Card 4: Taxa de Sucesso */}
-          <Card className='rounded-xl border border-border/80 bg-card shadow-xs transition-all duration-200 hover:shadow-sm'>
+          <Card className='rounded-xl border border-border/80 bg-card shadow-xs transition-shadow duration-200 hover:shadow-sm'>
             <CardHeader className='flex flex-row items-center justify-between p-5 pb-2 space-y-0'>
               <span className='text-xs font-bold uppercase tracking-wider text-muted-foreground'>
                 Taxa de Sucesso
@@ -304,7 +304,7 @@ export function Dashboard() {
               </div>
             </CardHeader>
             <CardContent className='p-5 pt-1'>
-              <div className='text-3xl font-extrabold tracking-tight text-foreground'>
+              <div className='text-3xl font-extrabold tracking-tight text-foreground tabular-nums'>
                 {successRate}%
               </div>
               <p className='mt-1 text-xs text-muted-foreground'>
@@ -594,12 +594,12 @@ export function Dashboard() {
                               )}
                             </TableCell>
                             <TableCell className='py-3 whitespace-nowrap'>
-                              <span className='inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-bold text-white bg-indigo-700 dark:bg-indigo-800'>
+                              <span className='inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-bold text-white bg-indigo-700 dark:bg-indigo-800 tabular-nums'>
                                 <TrendingUp className='size-3' />
                                 {vid.score ? vid.score.toFixed(1) : '-'}
                               </span>
                             </TableCell>
-                            <TableCell className='text-xs text-muted-foreground py-3 whitespace-nowrap'>
+                            <TableCell className='text-xs text-muted-foreground py-3 whitespace-nowrap tabular-nums'>
                               <span>{views} views</span> • <span>{likes} likes</span>
                             </TableCell>
                             <TableCell className='py-3 pr-5 text-right'>
