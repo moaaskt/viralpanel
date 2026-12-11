@@ -21,7 +21,7 @@ from viralpanel.api.schemas import (
     TriggerResponse,
 )
 from viralpanel.config import get_settings
-from viralpanel.database import SessionLocal, get_db_session
+from viralpanel.database import get_db_session
 from viralpanel.idempotency import IdempotencyManager
 from viralpanel.models import Asset, PipelineRun, Publication, Script, SourceVideo
 from viralpanel.stale_runs import mark_stale_runs_failed
@@ -193,15 +193,16 @@ def get_run(run_id: str, db: Session = Depends(get_db_session)) -> PipelineRun:
 
 
 @router.post("/runs/trigger", response_model=TriggerResponse)
-def trigger_pipeline() -> TriggerResponse:
+def trigger_pipeline(db: Session = Depends(get_db_session)) -> TriggerResponse:
     """Trigger the daily automation pipeline manually via Celery.
 
     Antes de disparar, reconcilia runs travadas, para o novo disparo
     começar limpo (a run antiga morta não fica "Em Andamento" ao lado).
+    Usa a sessão injetada (mesmo padrão dos outros endpoints) para o
+    teste não depender do banco real.
     """
     try:
-        with SessionLocal() as db:
-            mark_stale_runs_failed(db)
+        mark_stale_runs_failed(db)
         from viralpanel.tasks import trigger_daily_pipeline
         task = trigger_daily_pipeline.delay()
         return TriggerResponse(
