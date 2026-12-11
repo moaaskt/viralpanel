@@ -160,6 +160,65 @@ def probe_duration(media_path: Path) -> float:
     return float(data.get("format", {}).get("duration", 0.0))
 
 
+# Regra Zunto (2026-12-11): o vídeo termina quando a narração termina — sem
+# silêncio final. O filtro inverte o áudio, apara o silêncio do início (que é
+# o FIM do original) e inverte de volta. O início do áudio não é tocado, então
+# os word timestamps da narração continuam válidos.
+TRAILING_SILENCE_THRESHOLD_DB: int = -50
+TRAILING_SILENCE_KEEP_SEC: float = 0.1
+
+
+def trailing_silence_trim_filter(
+    threshold_db: int = TRAILING_SILENCE_THRESHOLD_DB,
+    keep_sec: float = TRAILING_SILENCE_KEEP_SEC,
+) -> str:
+    """Filtro FFmpeg que apara o silêncio do FIM do áudio (mantém ~keep_sec)."""
+    return (
+        "areverse,"
+        f"silenceremove=start_periods=1:start_threshold={threshold_db}dB:start_silence={keep_sec},"
+        "areverse"
+    )
+
+
+def trim_trailing_silence(
+    audio_path: Path,
+    threshold_db: int = TRAILING_SILENCE_THRESHOLD_DB,
+    keep_sec: float = TRAILING_SILENCE_KEEP_SEC,
+) -> float:
+    """Apara o silêncio final de um arquivo de áudio in-place via FFmpeg.
+
+    Retorna a nova duração em segundos. Levanta RuntimeError se o FFmpeg não
+    estiver disponível ou se o áudio ficar vazio (todo silêncio).
+    """
+    audio_path = Path(audio_path)
+    if shutil.which("ffmpeg") is None:
+        raise RuntimeError("FFmpeg é obrigatório para aparar o silêncio final.")
+    tmp_path = audio_path.with_suffix(".trim.temp.wav")
+    try:
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-i",
+                str(audio_path),
+                "-af",
+                trailing_silence_trim_filter(threshold_db, keep_sec),
+                str(tmp_path),
+            ],
+            check=True,
+            capture_output=True,
+            timeout=60,
+        )
+        shutil.move(str(tmp_path), str(audio_path))
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+    duration = probe_duration(audio_path)
+    if duration <= 0.0:
+        raise RuntimeError(f"Áudio ficou vazio após aparar o silêncio final: {audio_path}")
+    return duration
+
+
 class BaseVoiceSynthesizer(ABC):
     last_word_timestamps: list[dict] | None = None
 
@@ -340,7 +399,7 @@ class EdgeTTSVoiceSynthesizer(BaseVoiceSynthesizer):
                         "-i",
                         str(temp_mp3),
                         "-af",
-                        "loudnorm=I=-16:TP=-1.5:LRA=11",
+                        f"loudnorm=I=-16:TP=-1.5:LRA=11,{trailing_silence_trim_filter()}",
                         "-ac",
                         "1",
                         "-ar",

@@ -14,6 +14,9 @@ from viralpanel.studio.voice import (
     XTTSVoiceSynthesizer,
     compute_file_sha256,
     load_and_validate_word_timestamps,
+    probe_duration,
+    trailing_silence_trim_filter,
+    trim_trailing_silence,
 )
 
 
@@ -366,3 +369,76 @@ def test_fallback_voice_synthesizer_includes_mock_when_mock_mode_true(tmp_path, 
 
 
 
+
+
+def test_trim_trailing_silence_removes_final_silence(tmp_path):
+    """Regra 2: WAV com 1s de seno + 1.5s de silêncio final é aparado para ~1.0-1.2s;
+    o início do áudio não é tocado (primeiros 0.5s idênticos antes/depois)."""
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("FFmpeg não disponível")
+    wav_path = tmp_path / "trailing.wav"
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-f", "lavfi",
+            "-i", "sine=frequency=440:sample_rate=44100:duration=1.0",
+            "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono:d=1.5",
+            "-filter_complex", "[0:a][1:a]concat=n=2:v=0:a=1",
+            str(wav_path),
+        ],
+        check=True, capture_output=True,
+    )
+    assert probe_duration(wav_path) == pytest.approx(2.5, abs=0.05)
+
+    def _head_bytes(path: Path) -> bytes:
+        out = tmp_path / f"head_{path.stem}.raw"
+        subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-i", str(path), "-t", "0.5",
+             "-f", "s16le", "-ac", "1", "-ar", "44100", str(out)],
+            check=True, capture_output=True,
+        )
+        return out.read_bytes()
+
+    head_before = _head_bytes(wav_path)
+    new_duration = trim_trailing_silence(wav_path)
+    assert 1.0 <= new_duration <= 1.2, f"Duração após aparo: {new_duration}"
+    assert _head_bytes(wav_path) == head_before
+
+
+def test_trim_trailing_silence_keeps_audio_without_trailing_silence(tmp_path):
+    """Regra 2: WAV sem silêncio final não é encurtado pelo aparo."""
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("FFmpeg não disponível")
+    wav_path = tmp_path / "no_trailing.wav"
+    subprocess.run(
+        ["ffmpeg", "-y", "-f", "lavfi",
+         "-i", "sine=frequency=440:sample_rate=44100:duration=1.0",
+         "-c:a", "pcm_s16le", str(wav_path)],
+        check=True, capture_output=True,
+    )
+    assert trim_trailing_silence(wav_path) == pytest.approx(1.0, abs=0.05)
+
+
+def test_trim_trailing_silence_on_real_moon_narration(tmp_path):
+    """Regra 2 (real): narração da Lua (Edge-TTS, 21.744s) aparada — sempre numa
+    CÓPIA, nunca no original. O silêncio final (~0.77s) é cortado; o silêncio
+    interno do meio da narração (~18.7s) é preservado."""
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("FFmpeg não disponível")
+    src = Path.home() / "workspace" / "tmp-zunto-lua-run" / "narration.wav"
+    if not src.exists():
+        pytest.skip("Narração real da Lua não disponível neste ambiente")
+    wav_path = tmp_path / "lua_narration.wav"
+    shutil.copy2(src, wav_path)
+    before = probe_duration(wav_path)
+    assert before == pytest.approx(21.744, abs=0.05)
+    after = trim_trailing_silence(wav_path)
+    assert 20.9 <= after <= 21.2, f"Duração após aparo: {after} (antes: {before})"
+    assert before - after >= 0.5
+    assert src.stat().st_size == 1043790, "Original da Lua não pode ser alterado"
+
+
+def test_trailing_silence_trim_filter_format():
+    """Regra 2: o filtro usa areverse + silenceremove no início do reverso."""
+    assert trailing_silence_trim_filter() == (
+        "areverse,silenceremove=start_periods=1:start_threshold=-50dB:start_silence=0.1,areverse"
+    )

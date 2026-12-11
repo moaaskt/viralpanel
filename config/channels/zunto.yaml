@@ -15,8 +15,12 @@ brand:
 # Zunto é mascote: substitui o avatar/voz do criador no Studio
 studio:
   avatar_source: assets/zunto_mascot.png      # mascote oficial, já existe no repo
-  layout: reaction                             # formato de referência: cenas + mascote PIP no canto inferior direito
+  layout: reaction                             # formato de referência: cenas + mascote PIP no canto superior esquerdo
   layout_fallback: full_avatar                 # só quando não há cenas/vídeo-fonte real
+  # Área segura oficial 1080x1920 (especificação do Moacir, 2026-12-11):
+  # legenda e selo ficam ENTRE as alturas 250 e 1400 e a pelo menos 160px da
+  # borda direita (borda direita de qualquer legenda ou selo <= x=920).
+  safe_area: { top: 250, bottom: 1400, right_edge_max: 920 }
   voice: { engine: edge_tts, voice: pt-BR-AntonioNeural, rate: "+8%" }  # troque se o Zunto tiver outra voz
   target_duration_s: [30, 45]
 
@@ -31,7 +35,9 @@ script:
   facts_per_video: 1
   max_words_per_sentence: 12
   require_loop_ending: true
+  require_audience_question: true
   require_fact_sources: true
+  require_fact_verification: true
   banned_openers: ["Oi, eu sou o Zunto", "Olá pessoal", "Fala galera"]
 
 # Regra dura da skill: nada publica sem aprovação

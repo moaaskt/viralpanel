@@ -46,6 +46,41 @@ def build_metadata(title: str, caption: str, hashtags: list[str]):
     )
 
 
+def _record_dispatch_publication(video: Path, url: str | None) -> dict:
+    """Grava a linha de Publication do dispatch (best-effort).
+
+    Localiza o Asset pelo caminho do vídeo; se não existir (vídeo fora do
+    pipeline), só avisa no resultado — a publicação já foi feita e o
+    histórico pode ser completado depois com o backfill.
+    """
+    from datetime import datetime, timezone
+
+    from viralpanel.database import SessionLocal
+    from viralpanel.publishing.record import find_asset_by_video_path, record_publication
+
+    try:
+        with SessionLocal() as db:
+            asset = find_asset_by_video_path(db, video)
+            if asset is None:
+                return {
+                    "db_recorded": False,
+                    "db_warning": "asset não encontrado no banco; "
+                    "publicação não registrada (use o backfill)",
+                }
+            pub = record_publication(
+                db,
+                asset,
+                "tiktok",
+                status="published",
+                url=url,
+                published_at=datetime.now(timezone.utc),
+            )
+            db.commit()
+            return {"db_recorded": True, "db_publication_id": pub.id if pub else None}
+    except Exception as exc:  # noqa: BLE001 - registro nunca pode falhar o dispatch
+        return {"db_recorded": False, "db_warning": f"falha ao registrar no banco: {exc}"}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--video", required=True, help="Caminho do MP4 (1080x1920).")
@@ -90,6 +125,12 @@ def main() -> int:
                 "error": res.error_message,
             }
         )
+        if res.success and res.status == "published":
+            # Registra a publicação no banco para a página "Publicações
+            # Oficiais" (o publish_asset do pipeline faz isso; o dispatch
+            # não fazia — era o motivo do histórico vazio). Best-effort:
+            # uma falha aqui nunca derruba a publicação, que já aconteceu.
+            result.update(_record_dispatch_publication(video, res.url))
         print(json.dumps(result, ensure_ascii=False))
         return 0 if res.success else 1
     finally:

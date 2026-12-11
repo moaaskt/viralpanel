@@ -513,8 +513,8 @@ class MediaQualityValidator:
 
         Critério objetivo de transparência externa:
         - Bounding box do avatar em 1080x1920 derivada de SafeZones9x16
-          (X in [680, 940], Y in [1360, 1620], centro (cx=810, cy=1490), raio=130).
-        - Tolerância por canal / distância: cada ponto amostrado externo ao círculo (hypot >= radius + 5.0)
+          (X in [48, 308], Y in [250, 510], centro (cx=178, cy=380), raio=130).
+        - Tolerância por canal / distância: cada ponto amostrado externo ao círculo (hypot >= radius + 12.0)
           deve ter diferença máxima por canal <= `tolerance` em relação a `expected_bg_rgb`.
         """
         resolved = Path(video_path).resolve()
@@ -565,12 +565,12 @@ class MediaQualityValidator:
             idx = (y * width + x) * 3
             return raw[idx], raw[idx + 1], raw[idx + 2]
 
-        box_x0 = width - SafeZones9x16.AVATAR_SIZE - SafeZones9x16.AVATAR_MARGIN_RIGHT  # 680
-        box_y0 = height - SafeZones9x16.AVATAR_SIZE - SafeZones9x16.AVATAR_MARGIN_BOTTOM  # 1360
-        box_x1 = box_x0 + SafeZones9x16.AVATAR_SIZE  # 940
-        box_y1 = box_y0 + SafeZones9x16.AVATAR_SIZE  # 1620
-        cx = box_x0 + SafeZones9x16.AVATAR_SIZE // 2  # 810
-        cy = box_y0 + SafeZones9x16.AVATAR_SIZE // 2  # 1490
+        box_x0 = SafeZones9x16.AVATAR_MARGIN_LEFT  # 48
+        box_y0 = SafeZones9x16.AVATAR_MARGIN_TOP  # 250
+        box_x1 = box_x0 + SafeZones9x16.AVATAR_SIZE  # 308
+        box_y1 = box_y0 + SafeZones9x16.AVATAR_SIZE  # 510
+        cx = box_x0 + SafeZones9x16.AVATAR_SIZE // 2  # 178
+        cy = box_y0 + SafeZones9x16.AVATAR_SIZE // 2  # 380
         radius = SafeZones9x16.AVATAR_SIZE / 2.0  # 130.0
 
         # 1. Os 4 cantos obrigatórios de linha de base (dentro da bounding box, fora do círculo)
@@ -582,12 +582,15 @@ class MediaQualityValidator:
         }
 
         # 2. Malha distribuída por toda a região externa ao círculo dentro da bounding box
-        # (hypot >= radius + 5.0 para evitar a zona de anti-aliasing da borda e subsampling 4:2:0)
+        # (hypot >= radius + 12.0: o ringing de croma do yuv420p ao redor do anel amarelo
+        # estende ~11px além da borda do círculo — medido no frame composto —, então
+        # amostrar a partir de radius+12 evita falsos positivos sem perder defeitos
+        # reais de opacidade, que são espacialmente extensos)
         distributed_points: list[tuple[int, int]] = []
         for y in range(box_y0 + 3, box_y1 - 2, 12):
             for x in range(box_x0 + 3, box_x1 - 2, 12):
                 dist = math.hypot(x - cx, y - cy)
-                if dist >= radius + 5.0:
+                if dist >= radius + 12.0:
                     distributed_points.append((x, y))
 
         errors: list[str] = []

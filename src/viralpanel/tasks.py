@@ -17,6 +17,7 @@ from viralpanel.models import PipelineRun, Publication, Script, SourceVideo
 from viralpanel.publishing.base import MockPublisher
 from viralpanel.publishing.service import PublishingService
 from viralpanel.media.visual_gate import SourceVisualQualityError
+from viralpanel.stale_runs import HEARTBEAT_KEY, touch_run_heartbeat
 from viralpanel.scripting.gemini import FallbackScriptWriter, MockGeminiScriptWriter
 from viralpanel.scripting.zunto import create_zunto_script_writer
 from viralpanel.scripting.service import InsufficientSpeechError, ScriptingService
@@ -56,6 +57,17 @@ def _resolve_studio_layout_fallback() -> str | None:
 # futuro, por exemplo, não reserva nada e o slot fica livre p/ o próximo vídeo.
 OCCUPYING_PUBLICATION_STATUSES = ("scheduled", "pending_reconciliation")
 SCHEDULE_LOOKAHEAD_DAYS = 7
+
+
+def _set_stage(db: Session, run: PipelineRun, stage: str, summary: dict | None = None) -> None:
+    """Muda o estágio da run e carimba o heartbeat (anti stale-run).
+
+    O heartbeat vive em ``run_metadata["last_heartbeat_at"]`` e é espelhado
+    no ``summary`` em memória, para sobreviver à reescrita de
+    ``run_metadata = summary`` no estágio de supervisão.
+    """
+    run.stage = stage
+    touch_run_heartbeat(db, run, summary)
 
 
 def _normalize_slot_instant(value: datetime, tz) -> datetime:
@@ -266,8 +278,7 @@ def _run_pipeline(
             resumed_from_status=best.status,
         )
     else:
-        run.stage = "discovery"
-        db.commit()
+        _set_stage(db, run, "discovery", summary)
         candidates, best = discovery_service.run_discovery_cycle(db=db, run_id=run.id)
         summary.update(
             collected_count=len(candidates),
@@ -295,8 +306,7 @@ def _run_pipeline(
         )
 
     if script is None:
-        run.stage = "scripting"
-        db.commit()
+        _set_stage(db, run, "scripting", summary)
 
         selected_candidate = best
         skipped_urls: list[str] = []
@@ -353,8 +363,7 @@ def _run_pipeline(
     if studio_service is None:
         return summary
 
-    run.stage = "production"
-    db.commit()
+    _set_stage(db, run, "production", summary)
     final_asset = studio_service.produce(db=db, run_id=run.id, script=script)
     summary.update(
         final_asset_id=final_asset.id,
@@ -371,7 +380,7 @@ def _run_pipeline(
     if stop_after == "production" or supervision_service is None:
         return summary
 
-    run.stage = "supervision"
+    _set_stage(db, run, "supervision", summary)
     run.run_metadata = summary
     db.commit()
     approval_status = supervision_service.handle_post_production(
@@ -385,8 +394,7 @@ def _run_pipeline(
 
     # Se aprovado (modo automático ou pré-aprovado), avança diretamente para a publicação oficial
     if approval_status == "approved" and publishing_service:
-        run.stage = "publishing"
-        db.commit()
+        _set_stage(db, run, "publishing", summary)
         # Um slot livre por plataforma (grade do perfil Zunto): nunca publicar
         # tudo junto imediatamente; a ocupação vem das publicações já agendadas.
         publish_schedule = _resolve_publish_schedule(final_asset.id, db=db)
@@ -506,7 +514,7 @@ def trigger_daily_pipeline(
             run.error_message = None
             db.commit()
         else:
-            init_meta = {"run_date": run_date}
+            init_meta = {"run_date": run_date, HEARTBEAT_KEY: datetime.now(timezone.utc).isoformat()}
             if stop_after is not None:
                 init_meta["stop_after"] = stop_after
             if req_id:

@@ -144,7 +144,7 @@ def test_studio_service_renders_vertical_9x16_reaction_video(tmp_path):
         assert captions_path.exists(), "captions.ass deve ser gerado em service.produce"
         ass_content = captions_path.read_text(encoding="utf-8")
 
-        # 1. Validar BorderStyle=3, MarginL=80, MarginR=440, MarginV=365 e cor de fundo &H000A0A0A&
+        # 1. Validar BorderStyle=3, MarginL=80, MarginR=440, MarginV=550 e cor de fundo &H000A0A0A&
         assert "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding" in ass_content
         assert (
             f",3,16,0,2,{SafeZones9x16.SUBTITLE_MARGIN_LEFT},"
@@ -295,7 +295,7 @@ def test_reaction_renderer_single_ass_layer_and_path_escape(tmp_path, monkeypatc
         "Filtro pad retangular branco (color=white) deve ser completamente removido de filter_complex"
     )
     expected_overlay = (
-        f"overlay=W-w-{SafeZones9x16.AVATAR_MARGIN_RIGHT}:H-h-{SafeZones9x16.AVATAR_MARGIN_BOTTOM}:shortest=1"
+        f"overlay={SafeZones9x16.AVATAR_MARGIN_LEFT}:{SafeZones9x16.AVATAR_MARGIN_TOP}:shortest=1"
     )
     assert expected_overlay in filter_complex_str, (
         f"Overlay do avatar deve estar posicionado na safe zone ({expected_overlay})"
@@ -312,9 +312,9 @@ def test_empirical_reference_frame_ass_rendering(tmp_path):
       * PlayResY = 1920 (espaço de coordenadas vertical)
       * FontSize = 64px
       * Outline / box_padding = 16px (em BorderStyle=3 funciona como padding da caixa)
-      * MarginV = 365px (distância nominal a partir da base inferior)
+      * MarginV = 550px (distância nominal a partir da base inferior)
     - Inspeciona empiricamente a presença de pixels da caixa opaca (#0A0A0A) na região segura
-      (Y ≈ 1080px a 1280px) sobre fundo contrastante magenta.
+      (Y ≈ 1200px a 1390px) sobre fundo contrastante magenta.
     - Delegação Formal: A comprovação visual definitiva perante as interfaces dinâmicas dos apps móveis
       (TikTok, Instagram Reels e YouTube Shorts) e variações de hard-subs de vídeos de terceiros
       fica formalmente delegada à inspeção audiovisual da Phase 13.
@@ -376,7 +376,7 @@ def test_empirical_reference_frame_ass_rendering(tmp_path):
     bot_r, bot_g, bot_b = get_pixel_rgb(540, 1700)
     assert bot_r > 200 and bot_g < 30 and bot_b > 200, "Base inferior deve permanecer fundo magenta"
 
-    # 2. Inspecionar empiricamente a presença da caixa opaca ZUNTO! (#0A0A0A) no terço inferior (Y 1400..1580, X 80..656)
+    # 2. Inspecionar empiricamente a presença da caixa opaca ZUNTO! (#0A0A0A) na zona de legendas (Y 1200..1390, X 80..656)
     dark_box_pixels = 0
     for y in range(SafeZones9x16.SUBTITLE_Y_MIN, SafeZones9x16.SUBTITLE_Y_MAX + 1):
         for x in range(SafeZones9x16.SUBTITLE_MARGIN_LEFT, 657):
@@ -470,13 +470,13 @@ def test_avatar_reaction_overlay_pixel_transparency_and_no_white_box(tmp_path):
         idx = (y * 1080 + x) * 3
         return raw_bytes[idx], raw_bytes[idx + 1], raw_bytes[idx + 2]
 
-    # Amostragem no quadrante calibrado do avatar (X in [680, 940], Y in [1360, 1620], size=260):
-    box_x0 = SafeZones9x16.WIDTH - SafeZones9x16.AVATAR_SIZE - SafeZones9x16.AVATAR_MARGIN_RIGHT  # 680
-    box_y0 = SafeZones9x16.HEIGHT - SafeZones9x16.AVATAR_SIZE - SafeZones9x16.AVATAR_MARGIN_BOTTOM  # 1360
-    box_x1 = box_x0 + SafeZones9x16.AVATAR_SIZE  # 940
-    box_y1 = box_y0 + SafeZones9x16.AVATAR_SIZE  # 1620
-    cx = box_x0 + SafeZones9x16.AVATAR_SIZE // 2  # 810
-    cy = box_y0 + SafeZones9x16.AVATAR_SIZE // 2  # 1490
+    # Amostragem no quadrante calibrado do avatar (X in [48, 308], Y in [250, 510], size=260):
+    box_x0 = SafeZones9x16.AVATAR_MARGIN_LEFT  # 48
+    box_y0 = SafeZones9x16.AVATAR_MARGIN_TOP  # 250
+    box_x1 = box_x0 + SafeZones9x16.AVATAR_SIZE  # 308
+    box_y1 = box_y0 + SafeZones9x16.AVATAR_SIZE  # 510
+    cx = box_x0 + SafeZones9x16.AVATAR_SIZE // 2  # 178
+    cy = box_y0 + SafeZones9x16.AVATAR_SIZE // 2  # 380
 
     # a) Canto superior esquerdo do bounding box do avatar: DEVE ser magenta puro
     r, g, b = get_pixel_rgb(box_x0 + 10, box_y0 + 10)
@@ -726,7 +726,7 @@ def test_karaoke_subtitles_rendered_pixel_inspection(tmp_path: Path):
         yellow_xs: list[int] = []
         white_count = 0
         dark_box_count = 0
-        # Região Safe Zone calibrada das legendas no terço inferior (Y ~ 1400..1580, X ~ 80..656)
+        # Região Safe Zone calibrada das legendas (Y ~ 1200..1390, X ~ 80..656)
         for y in range(SafeZones9x16.SUBTITLE_Y_MIN, SafeZones9x16.SUBTITLE_Y_MAX + 1):
             for x in range(SafeZones9x16.SUBTITLE_MARGIN_LEFT, 657):
                 idx = (y * 1080 + x) * 3
@@ -992,17 +992,21 @@ def test_build_reaction_filter_complex_lavfi(tmp_path):
     assert "split=2" not in fc
     assert "boxblur=" not in fc
     assert "[0:v]setsar=1[bg]" in fc
-    assert "[bg][pip]overlay=W-w-140:H-h-300" in fc
+    assert "[bg][pip]overlay=48:250" in fc
     assert ":fontsdir='" in fc
 
 
 def test_reaction_renderer_renders_cinematic_backdrop_e2e(tmp_path):
-    """Renderiza clipe 16:9 real de 2s comprovando 1080x1920, A/V válidos e 100% da largura sem crop."""
+    """Renderiza clipe 16:9 real de 8s comprovando 1080x1920, A/V válidos e que o
+    enquadramento (zoom ~1.11x + pan a cada 3.5s) preserva as bordas do foreground:
+    no centro do ciclo (t=4s, pan central) vermelho à esquerda e azul à direita
+    seguem visíveis — o zoom corta ~10% nas bordas por instante, sem destruir o conteúdo."""
     if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
         pytest.skip("FFmpeg/ffprobe não disponíveis")
 
     # Cria vídeo 16:9 (1280x720) com faixa lateral esquerda vermelha, centro verde e faixa direita azul
-    # Se houvesse crop central destrutivo 9:16 (405x720), as laterais vermelha e azul desapareceriam!
+    # Com o enquadramento antigo (sem zoom) as laterais nunca sumiam; com o zoom ~1.11x elas
+    # perdem ~54px por lado no pan central, mas os pontos amostrados (X=20 e X=1060) seguem dentro.
     source_16x9 = tmp_path / "source_16x9.mp4"
     subprocess.run(
         [
@@ -1011,7 +1015,7 @@ def test_reaction_renderer_renders_cinematic_backdrop_e2e(tmp_path):
             "-f",
             "lavfi",
             "-i",
-            "color=c=green:s=1280x720:r=24:d=2.0",
+            "color=c=green:s=1280x720:r=24:d=8.0",
             "-vf",
             "drawbox=x=0:y=0:w=120:h=720:color=red:t=fill,drawbox=x=1160:y=0:w=120:h=720:color=blue:t=fill",
             "-c:v",
@@ -1026,7 +1030,7 @@ def test_reaction_renderer_renders_cinematic_backdrop_e2e(tmp_path):
     )
 
     voice_path = tmp_path / "voice.wav"
-    MockVoiceSynthesizer(min_duration=2.0, max_duration=2.0).synthesize(
+    MockVoiceSynthesizer(min_duration=8.0, max_duration=8.0).synthesize(
         "Você não sabia. Agora sabe.", voice_path
     )
 
@@ -1041,7 +1045,7 @@ def test_reaction_renderer_renders_cinematic_backdrop_e2e(tmp_path):
     generate_subtitles(
         SubtitleJobConfig(
             script_text="Você não sabia. Agora sabe.",
-            total_duration=2.0,
+            total_duration=8.0,
             output_path=ass_path,
             resolved_font=resolve_typography_font(),
         )
@@ -1055,12 +1059,12 @@ def test_reaction_renderer_renders_cinematic_backdrop_e2e(tmp_path):
         voice_audio_path=voice_path,
         ass_subtitle_path=ass_path,
         output_path=output_mp4,
-        voice_duration=2.0,
+        voice_duration=8.0,
     )
 
     out_path, dur = ReactionVideoRenderer().render_from_request(req)
     assert out_path == output_mp4 and output_mp4.exists()
-    assert dur >= 1.8
+    assert dur >= 7.8
 
     import json
     probe = subprocess.run(
@@ -1085,15 +1089,16 @@ def test_reaction_renderer_renders_cinematic_backdrop_e2e(tmp_path):
     assert (video_streams[0]["width"], video_streams[0]["height"]) == (1080, 1920)
     assert video_streams[0].get("sample_aspect_ratio") == "1:1"
 
-    # Verifica em frame bruto que as bordas extremas do foreground 16:9 (Y=240..847 -> centro Y=540)
-    # preservam vermelho à esquerda (X=20) e azul à direita (X=1060), provando 0% crop horizontal!
+    # Verifica em frame bruto (t=4.0s, pan central do ciclo de enquadramento) que as
+    # bordas extremas do foreground 16:9 (Y=240..847 -> centro Y=540) preservam
+    # vermelho à esquerda (X=20) e azul à direita (X=1060) apesar do zoom ~1.11x.
     raw_path = tmp_path / "e2e_frame.rgb"
     subprocess.run(
         [
             "ffmpeg",
             "-y",
             "-ss",
-            "0.5",
+            "4.0",
             "-i",
             str(output_mp4),
             "-vframes",
@@ -1119,6 +1124,100 @@ def test_reaction_renderer_renders_cinematic_backdrop_e2e(tmp_path):
     assert left_r > 180 and left_g < 60, f"Borda esquerda do 16:9 foi cortada! RGB={left_r, left_g, left_b}"
     assert center_g > 100 and center_r < 60, f"Centro do 16:9 incorreto! RGB={center_r, center_g, center_b}"
     assert right_b > 180 and right_r < 60, f"Borda direita do 16:9 foi cortada! RGB={right_r, right_g, right_b}"
+
+
+def test_build_reaction_filter_complex_applies_framing_cycle(tmp_path):
+    """Regra 4: o palco passa por crop+scale (zoom ~1.11x, pan esquerda/centro/direita
+    a cada 3.5s) antes do PIP e das legendas, nas três estratégias com vídeo."""
+    for source_w, source_h in [(1280, 720), (720, 720), (720, 1280)]:
+        spec = ReactionCompositionSpec()
+        fc = build_reaction_filter_complex(spec, 260, "sub.ass", source_w, source_h, True, tmp_path)
+        assert "crop=w='trunc(iw*0.9/2)*2'" in fc, f"crop de enquadramento ausente p/ {source_w}x{source_h}"
+        assert "mod(floor(t/3.5),3)" in fc, f"ciclo de pan ausente p/ {source_w}x{source_h}"
+        assert "[framed]" in fc
+        assert "[framed][pip]overlay=48:250" in fc
+        assert "[stage][pip]" not in fc and "[bg][pip]" not in fc
+
+
+def test_reaction_framing_changes_between_pan_positions(tmp_path):
+    """Regra 4 (empírico): frames em t=1s (pan esquerda) e t=5s (pan central) diferem
+    na faixa do foreground, enquanto frames dentro do mesmo pan (t=1s vs t=2s) são
+    praticamente idênticos — o enquadramento muda a cada 3.5s, não a cada frame."""
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("FFmpeg não disponível")
+
+    source_16x9 = tmp_path / "source_16x9.mp4"
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-f", "lavfi",
+            "-i", "color=c=green:s=1280x720:r=24:d=8.0",
+            "-vf", "drawbox=x=0:y=0:w=120:h=720:color=red:t=fill,drawbox=x=1160:y=0:w=120:h=720:color=blue:t=fill",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", str(source_16x9),
+        ],
+        check=True, capture_output=True, timeout=60,
+    )
+    voice_path = tmp_path / "voice.wav"
+    MockVoiceSynthesizer(min_duration=8.0, max_duration=8.0).synthesize(
+        "Você não sabia. Agora sabe.", voice_path
+    )
+    img_path = tmp_path / "avatar_src.png"
+    ensure_default_avatar_image(img_path)
+    avatar_path = tmp_path / "avatar.mp4"
+    AudioReactiveAvatarAnimator(default_avatar_image=img_path).generate_avatar_video(
+        voice_path, avatar_path
+    )
+    ass_path = tmp_path / "subs.ass"
+    generate_subtitles(
+        SubtitleJobConfig(
+            script_text="Você não sabia. Agora sabe.",
+            total_duration=8.0,
+            output_path=ass_path,
+            resolved_font=resolve_typography_font(),
+        )
+    )
+    output_mp4 = tmp_path / "framing_output.mp4"
+    ReactionVideoRenderer().render_from_request(
+        StudioRenderRequest(
+            run_id="run-framing-e2e",
+            source_video_path=source_16x9,
+            avatar_video_path=avatar_path,
+            voice_audio_path=voice_path,
+            ass_subtitle_path=ass_path,
+            output_path=output_mp4,
+            voice_duration=8.0,
+        )
+    )
+    assert output_mp4.exists()
+
+    def extract_frame(t: float) -> bytes:
+        raw_path = tmp_path / f"frame_{t}.rgb"
+        subprocess.run(
+            ["ffmpeg", "-y", "-ss", str(t), "-i", str(output_mp4),
+             "-vframes", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", str(raw_path)],
+            check=True, capture_output=True,
+        )
+        return raw_path.read_bytes()
+
+    def band_diff(raw_a: bytes, raw_b: bytes) -> float:
+        # Faixa do foreground (y 520..580, x 40..160): abaixo do PIP (y<=510),
+        # acima das legendas (y>=1200) — só o palco muda com o pan.
+        total = 0
+        count = 0
+        for y in range(520, 581, 4):
+            for x in range(40, 161, 4):
+                idx = (y * 1080 + x) * 3
+                for c in range(3):
+                    total += abs(raw_a[idx + c] - raw_b[idx + c])
+                    count += 1
+        return total / max(count, 1)
+
+    frame_1s = extract_frame(1.0)
+    frame_2s = extract_frame(2.0)
+    frame_5s = extract_frame(5.0)
+    d_same = band_diff(frame_1s, frame_2s)
+    d_cross = band_diff(frame_1s, frame_5s)
+    assert d_cross > 20, f"Enquadramento não mudou entre pans: diff média={d_cross:.2f}"
+    assert d_same < 5, f"Frames dentro do mesmo pan divergiram: diff média={d_same:.2f}"
 
 
 
@@ -1152,7 +1251,7 @@ def test_build_full_avatar_filter_complex_has_no_source_video(tmp_path):
         fonts_dir=tmp_path,
     )
     assert f"scale={FULL_AVATAR_SIZE}:{FULL_AVATAR_SIZE}" in filt
-    assert "overlay=(W-w)/2:(H-h)/2-150" in filt
+    assert "overlay=(W-w)/2:(H-h)/2-180" in filt
     assert "ass='subs.ass'" in filt
     assert "boxblur" not in filt
     assert "split" not in filt

@@ -23,8 +23,8 @@ def test_avatar_config_defaults_and_immutability():
     assert config.crop_mode == "circle_alpha"
     assert config.border_color == ZuntoPalette.IMPACT_YELLOW == "#FACC15"
     assert config.border_width == 6
-    assert config.overlay_x_expr == f"W-w-{SafeZones9x16.AVATAR_MARGIN_RIGHT}" == "W-w-140"
-    assert config.overlay_y_expr == f"H-h-{SafeZones9x16.AVATAR_MARGIN_BOTTOM}" == "H-h-300"
+    assert config.overlay_x_expr == f"{SafeZones9x16.AVATAR_MARGIN_LEFT}" == "48"
+    assert config.overlay_y_expr == f"{SafeZones9x16.AVATAR_MARGIN_TOP}" == "250"
     assert config.enable_waveform is False
     assert config.waveform_color == "#FACC15@0.85"
 

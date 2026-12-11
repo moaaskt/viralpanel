@@ -21,9 +21,10 @@ from viralpanel.api.schemas import (
     TriggerResponse,
 )
 from viralpanel.config import get_settings
-from viralpanel.database import get_db_session
+from viralpanel.database import SessionLocal, get_db_session
 from viralpanel.idempotency import IdempotencyManager
 from viralpanel.models import Asset, PipelineRun, Publication, Script, SourceVideo
+from viralpanel.stale_runs import mark_stale_runs_failed
 from viralpanel.publishing.service import PublishingService
 from viralpanel.telegram.client import MockTelegramClient, TelegramClient
 from viralpanel.telegram.service import SupervisionService
@@ -163,7 +164,13 @@ def list_runs(
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db_session),
 ) -> List[PipelineRun]:
-    """List execution pipeline runs ordered by start time desc."""
+    """List execution pipeline runs ordered by start time desc.
+
+    Antes de listar, reconcilia runs travadas (sem progresso há mais de
+    30 min): elas passam a aparecer como falha com o motivo, em vez de
+    ficarem "Em Andamento" para sempre.
+    """
+    mark_stale_runs_failed(db)
     stmt = (
         select(PipelineRun)
         .order_by(PipelineRun.started_at.desc())
@@ -187,8 +194,14 @@ def get_run(run_id: str, db: Session = Depends(get_db_session)) -> PipelineRun:
 
 @router.post("/runs/trigger", response_model=TriggerResponse)
 def trigger_pipeline() -> TriggerResponse:
-    """Trigger the daily automation pipeline manually via Celery."""
+    """Trigger the daily automation pipeline manually via Celery.
+
+    Antes de disparar, reconcilia runs travadas, para o novo disparo
+    começar limpo (a run antiga morta não fica "Em Andamento" ao lado).
+    """
     try:
+        with SessionLocal() as db:
+            mark_stale_runs_failed(db)
         from viralpanel.tasks import trigger_daily_pipeline
         task = trigger_daily_pipeline.delay()
         return TriggerResponse(
