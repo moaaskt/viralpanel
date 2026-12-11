@@ -62,14 +62,16 @@ class ScriptingService:
                 fenced_update_source_in_tx(db, source, expected_token, metrics=existing_metrics)
                 db.commit()
                 raise VisualGateTechnicalError(gate_result.error)
+            existing_metrics = dict(source.metrics) if isinstance(source.metrics, dict) else {}
+            existing_metrics["visual_quality_gate"] = {
+                "approved": gate_result.approved,
+                "checked_at": gate_result.checked_at,
+                "reason": gate_result.reason,
+                "metrics": gate_result.metrics,
+            }
             if not gate_result.approved:
                 reason = gate_result.reason or "visual_quality_rejected"
-                existing_metrics = dict(source.metrics) if isinstance(source.metrics, dict) else {}
-                existing_metrics["visual_quality_gate"] = {
-                    "checked_at": gate_result.checked_at,
-                    "reason": reason,
-                    "metrics": gate_result.metrics,
-                }
+                existing_metrics["visual_quality_gate"]["reason"] = reason
                 fenced_update_source_in_tx(
                     db,
                     source,
@@ -84,6 +86,14 @@ class ScriptingService:
                 if cleanup_report["errors"]:
                     logger.warning("Partial media cleanup errors for %s: %s", source.url, cleanup_report["errors"])
                 raise SourceVisualQualityError(reason)
+
+            fenced_update_source_in_tx(
+                db,
+                source,
+                expected_token,
+                metrics=existing_metrics,
+            )
+            db.commit()
 
             transcription = self.transcriber.transcribe(audio)
 
