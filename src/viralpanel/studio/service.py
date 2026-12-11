@@ -179,6 +179,8 @@ class StudioService:
                 avatar_config=self.avatar_config,
                 composition=self.composition,
                 layout=effective_layout,
+                hook_text=script.hook,
+                cta_text=(script.metadata_json or {}).get("cta") if isinstance(script.metadata_json, dict) else None,
             )
 
             if hasattr(self.renderer, "render_from_request"):

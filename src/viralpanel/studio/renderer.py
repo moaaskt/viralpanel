@@ -92,6 +92,10 @@ class StudioRenderRequest:
     avatar_config: AvatarConfig | None = None
     composition: ReactionCompositionSpec = field(default_factory=ReactionCompositionSpec)
     layout: str = "reaction"
+    # Regra Coragem: gancho em texto no primeiro quadro e CTA como pergunta por
+    # no máximo 3s na tela (eventos ASS Overlay; None = sem overlay).
+    hook_text: str | None = None
+    cta_text: str | None = None
 
     def __post_init__(self) -> None:
         if self.layout not in ("reaction", "full_avatar"):
@@ -106,6 +110,34 @@ class StudioRenderRequest:
             val = getattr(self, field_name)
             if val is not None and not isinstance(val, Path):
                 object.__setattr__(self, field_name, Path(val))
+
+
+def _augment_ass_with_overlays(
+    ass_path: Path,
+    hook_text: str | None,
+    cta_text: str | None,
+    total_duration: float,
+    output_dir: Path,
+) -> Path:
+    """Devolve o caminho do ASS com os eventos de gancho/CTA (Overlay).
+
+    Sem gancho nem CTA, devolve o próprio ``ass_path``. Caso contrário, grava
+    uma cópia aumentada num arquivo temporário em ``output_dir`` (o chamador
+    remove o arquivo após o render).
+    """
+    from viralpanel.studio.subtitles import add_overlay_events
+
+    if not hook_text and not cta_text:
+        return Path(ass_path)
+    ass_text = Path(ass_path).read_text(encoding="utf-8")
+    augmented = add_overlay_events(ass_text, hook_text, cta_text, total_duration)
+    if augmented == ass_text:
+        return Path(ass_path)
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    tmp_path = output_dir / f".overlay-{uuid.uuid4().hex}.ass"
+    tmp_path.write_text(augmented, encoding="utf-8")
+    return tmp_path
 
 
 def probe_video_dimensions(video_path: Path) -> tuple[int, int]:
@@ -355,8 +387,23 @@ class ReactionVideoRenderer:
         composition = request.composition
         resolved_font = resolve_typography_font()
 
+        # Regra Coragem: gancho em texto no primeiro quadro e CTA por no máximo
+        # 3s na tela — eventos ASS Overlay num arquivo temporário (removido
+        # após o render). Sem gancho nem CTA, usa o ASS original.
+        tmp_ass_path: Path | None = None
+        effective_ass_path = request.ass_subtitle_path
+        if request.hook_text or request.cta_text:
+            tmp_ass_path = _augment_ass_with_overlays(
+                request.ass_subtitle_path,
+                request.hook_text,
+                request.cta_text,
+                duration,
+                request.output_path.parent,
+            )
+            effective_ass_path = tmp_ass_path
+
         # Escapa o caminho do arquivo ASS para o filtro do FFmpeg
-        escaped_ass = str(request.ass_subtitle_path.resolve()).replace("\\", "/").replace(":", "\\:")
+        escaped_ass = str(effective_ass_path.resolve()).replace("\\", "/").replace(":", "\\:")
 
         if request.layout == "full_avatar":
             # Layout full_avatar (perfil Zunto): o vídeo-fonte NÃO é usado — nem
@@ -460,9 +507,13 @@ class ReactionVideoRenderer:
                 timeout=composition.timeout_seconds,
             )
         except subprocess.CalledProcessError as exc:
+            if tmp_ass_path is not None:
+                tmp_ass_path.unlink(missing_ok=True)
             stderr_msg = exc.stderr.strip() if exc.stderr else "sem detalhes de stderr"
             logger.error("Falha na renderização de vídeo final FFmpeg: %s", stderr_msg)
             raise RuntimeError(f"Erro ao renderizar vídeo com FFmpeg: {stderr_msg}") from exc
+        if tmp_ass_path is not None:
+            tmp_ass_path.unlink(missing_ok=True)
 
         actual_duration = probe_duration(request.output_path) or duration
         return request.output_path, round(actual_duration, 2)
@@ -514,6 +565,8 @@ class ReactionVideoRenderer:
             avatar_config=avatar_config,
             composition=composition,
             layout=kwargs.get("layout", "reaction"),
+            hook_text=kwargs.get("hook_text"),
+            cta_text=kwargs.get("cta_text"),
         )
         return self.render_from_request(request)
 
