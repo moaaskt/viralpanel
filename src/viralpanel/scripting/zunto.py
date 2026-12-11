@@ -263,6 +263,24 @@ def _verify_facts(verifier: FactVerifier | None, data: dict) -> dict | None:
     return results
 
 
+def _topic_from_video(transcription: TranscriptionResult, fallback_context: str = "") -> str:
+    """Assunto do roteiro: vem do vídeo garimpado, nunca da rotação de temas.
+
+    Decisão do Moacir (11/12/2026): o roteiro é criado em cima do vídeo viral
+    (título/descrição/tags + transcrição), qualquer assunto. A rotação de temas
+    do perfil (ChannelProfile.pick_topic) não é mais usada pelo roteirista —
+    ela gerava roteiro sobre um tema fixo do dia (ex.: cérebro) em cima de um
+    vídeo de outro assunto (ex.: limpeza de ponte de vidro).
+    """
+    context = (fallback_context or "").strip()
+    if context:
+        return context
+    text = (transcription.text or "").strip()
+    if text:
+        return text[:200]
+    return "o assunto do vídeo (ver transcrição abaixo)"
+
+
 class ZuntoGeminiScriptWriter(GeminiScriptWriter):
     """Gemini com o prompt e o schema JSON do perfil Zunto."""
 
@@ -290,8 +308,8 @@ class ZuntoGeminiScriptWriter(GeminiScriptWriter):
                 f"Contexto do vídeo (título/descrição original):\n{fallback_context}\n\n"
                 f"Transcrição de referência:\n{transcript_text}"
             )
-        # Fase 1: sem acesso ao histórico de tópicos (Fase 2 liga a rotação ao banco).
-        topic = self.profile.pick_topic(recent_topics=[])
+        # O assunto vem do vídeo garimpado (título/descrição + transcrição) — ver _topic_from_video.
+        topic = _topic_from_video(transcription, fallback_context)
         return self.profile.build_prompt(transcript_text, topic, [])
 
     def generate(
@@ -338,7 +356,7 @@ class ZuntoGroqScriptWriter(GroqScriptWriter):
                 f"Contexto do vídeo (título/descrição original):\n{fallback_context}\n\n"
                 f"Transcrição de referência:\n{transcript_text}"
             )
-        topic = self.profile.pick_topic(recent_topics=[])
+        topic = _topic_from_video(transcription, fallback_context)
         return self.profile.build_prompt(transcript_text, topic, [])
 
     def generate(

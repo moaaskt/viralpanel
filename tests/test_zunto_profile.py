@@ -111,6 +111,66 @@ def test_build_prompt_fills_all_placeholders(profile):
     assert "Exatamente 1 fato" in prompt
 
 
+def _bridge_transcription() -> TranscriptionResult:
+    return TranscriptionResult(
+        text="uma mulher limpa uma ponte de vidro com um rodo",
+        language="pt",
+        segments=[
+            TranscriptionSegment(start=0.0, end=4.0, text="uma mulher limpa uma ponte de vidro com um rodo"),
+        ],
+    )
+
+
+def _no_rotation(monkeypatch, profile):
+    """O roteirista não pode consultar a rotação de temas: se consultar, o teste quebra."""
+    monkeypatch.setattr(
+        profile, "pick_topic",
+        lambda *a, **k: (_ for _ in ()).throw(
+            AssertionError("rotação de temas não deve ser usada pelo roteirista")
+        ),
+    )
+
+
+def test_writer_prompt_uses_video_content_not_topic_rotation(profile, monkeypatch):
+    """Decisão 2026-12-11 (Moacir): o roteiro é criado em cima do vídeo viral garimpado,
+    qualquer assunto — nunca do tema da rotação do dia (ex.: cérebro em cima de ponte)."""
+    writer = ZuntoGeminiScriptWriter(profile=profile, api_key="test-key")
+    _no_rotation(monkeypatch, profile)
+    prompt = writer.build_prompt(
+        _bridge_transcription(),
+        fallback_context="Título/Descrição: limpando a ponte de vidro | Criador: @limpezas | Tags: #ponte #vidro",
+    )
+    assert "limpando a ponte de vidro" in prompt
+    assert "ponte de vidro" in prompt
+    assert "Tema sugerido" not in prompt
+    assert "SÓ como inspiração" not in prompt
+    assert "DEVE ser sobre o assunto desse vídeo" in prompt
+    for tema in profile.cfg["discovery"]["topic_rotation"]:
+        assert f"Assunto do vídeo: {tema}" not in prompt
+
+
+def test_groq_writer_prompt_uses_video_content_not_topic_rotation(profile, monkeypatch):
+    """Mesma regra do teste anterior, para o roteirista Groq (fallback)."""
+    writer = ZuntoGroqScriptWriter(profile=profile, api_key="test-key")
+    _no_rotation(monkeypatch, profile)
+    prompt = writer.build_user_prompt(
+        _bridge_transcription(),
+        fallback_context="Título/Descrição: limpando a ponte de vidro | Criador: @limpezas | Tags: #ponte #vidro",
+    )
+    assert "limpando a ponte de vidro" in prompt
+    assert "Tema sugerido" not in prompt
+    assert "DEVE ser sobre o assunto desse vídeo" in prompt
+
+
+def test_writer_prompt_without_context_uses_transcription_as_topic(profile, monkeypatch):
+    """Sem título/descrição, o assunto vem da transcrição — nunca da rotação."""
+    writer = ZuntoGeminiScriptWriter(profile=profile, api_key="test-key")
+    _no_rotation(monkeypatch, profile)
+    prompt = writer.build_prompt(_bridge_transcription())
+    assert "uma mulher limpa uma ponte de vidro" in prompt
+    assert "Assunto do vídeo: uma mulher limpa uma ponte de vidro" in prompt
+
+
 def test_parse_script_valid_and_caps_hashtags(profile):
     data = profile.parse_script(json.dumps(sample_profile_json()))
     assert data["topic"] == "animais"
