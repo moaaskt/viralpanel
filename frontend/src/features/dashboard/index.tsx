@@ -460,7 +460,7 @@ export function Dashboard() {
                 asChild
                 className='w-full text-xs font-semibold h-9 border-border hover:bg-accent'
               >
-                <Link to='/pipeline'>
+                <Link to='/pipeline' search={{ page: 1, page_size: 20, sort_dir: 'desc' }}>
                   Ver Detalhes da Esteira
                   <ArrowRight className='size-3.5 ml-1.5' />
                 </Link>
@@ -483,7 +483,7 @@ export function Dashboard() {
                 </CardDescription>
               </div>
               <Button variant='ghost' size='sm' asChild className='h-8 gap-1 text-xs font-semibold hover:bg-accent'>
-                <Link to='/pipeline'>
+                <Link to='/pipeline' search={{ page: 1, page_size: 20, sort_dir: 'desc' }}>
                   Ver todos
                   <ArrowRight className='size-3.5' />
                 </Link>
@@ -552,7 +552,7 @@ export function Dashboard() {
                 </CardDescription>
               </div>
               <Button variant='ghost' size='sm' asChild className='h-8 gap-1 text-xs font-semibold hover:bg-accent'>
-                <Link to='/videos'>
+                <Link to='/videos' search={{ page: 1, page_size: 20, sort_dir: 'desc' }}>
                   Ver acervo
                   <ArrowRight className='size-3.5' />
                 </Link>

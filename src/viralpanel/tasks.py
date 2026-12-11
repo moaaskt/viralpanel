@@ -463,15 +463,25 @@ def trigger_daily_pipeline(
     publishing_service: PublishingService | None = None,
     stop_after: str | None = None,
     existing_run_id: str | None = None,
+    force: bool = False,
 ):
+    """Executa a esteira diária (ou retoma/retenta uma run existente).
+
+    ``force=True`` ignora a trava de duplicata diária: só o retry
+    explícito do operador usa (ver ``observability/retry.py``). O Beat
+    e o disparo manual continuam com a trava.
+    """
     if stop_after is not None and stop_after != "production":
         raise ValueError(f"Unsupported stop_after stage: {stop_after}")
 
     run_date = run_date or date.today().isoformat()
     locker = locker or IdempotencyManager()
     key = f"daily:{run_date}"
-    if not locker.acquire_lock(key, ttl_seconds=6 * 3600):
-        return {"status": "skipped", "reason": "duplicate", "run_date": run_date}
+    lock_acquired = False
+    if not force:
+        lock_acquired = locker.acquire_lock(key, ttl_seconds=6 * 3600)
+        if not lock_acquired:
+            return {"status": "skipped", "reason": "duplicate", "run_date": run_date}
 
     if discovery_service is None:
         (
@@ -541,7 +551,10 @@ def trigger_daily_pipeline(
             run.error_message = str(exc)
             if supervision_service:
                 supervision_service.notifier.notify_error(run.id, run.stage, str(exc))
-            locker.release_lock(key)
+            # Só libera a trava se esta execução a adquiriu: um retry
+            # com force=True nunca a segurou.
+            if lock_acquired:
+                locker.release_lock(key)
             raise
         finally:
             run.duration_seconds = time.monotonic() - start

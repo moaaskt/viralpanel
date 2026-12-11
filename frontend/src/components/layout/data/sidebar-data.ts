@@ -3,6 +3,7 @@ import {
   Activity,
   Film,
   Share2,
+  Gauge,
   Palette,
   Zap,
 } from 'lucide-react'
@@ -44,6 +45,11 @@ export const sidebarData: SidebarData = {
           title: 'Publicações Oficiais',
           url: '/publications',
           icon: Share2,
+        },
+        {
+          title: 'Observabilidade',
+          url: '/observability',
+          icon: Gauge,
         },
       ],
     },
