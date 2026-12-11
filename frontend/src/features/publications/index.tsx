@@ -152,6 +152,13 @@ export function PublicationsPage() {
             Falha
           </span>
         )
+      case 'cancelled':
+        return (
+          <span className='inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-semibold text-white bg-slate-500 dark:bg-slate-600'>
+            <AlertCircle className='size-3' />
+            Cancelado
+          </span>
+        )
       default:
         return (
           <span className='inline-flex items-center px-2 py-0.5 rounded text-xs font-medium text-slate-800 bg-slate-200 dark:bg-slate-800 dark:text-slate-200 capitalize'>
@@ -207,6 +214,9 @@ export function PublicationsPage() {
                     <TableRow className='hover:bg-transparent border-b border-border/60'>
                       <TableHead className='text-xs font-bold text-foreground py-2.5 pl-5'>Plataforma</TableHead>
                       <TableHead className='text-xs font-bold text-foreground py-2.5'>Status</TableHead>
+                      <TableHead className='text-xs font-bold text-foreground py-2.5'>Tema</TableHead>
+                      <TableHead className='text-xs font-bold text-foreground py-2.5'>Gancho</TableHead>
+                      <TableHead className='text-xs font-bold text-foreground py-2.5'>Voz / Avatar</TableHead>
                       <TableHead className='text-xs font-bold text-foreground py-2.5'>Agendado Para</TableHead>
                       <TableHead className='text-xs font-bold text-foreground py-2.5'>Publicado Em</TableHead>
                       <TableHead className='text-xs font-bold text-foreground py-2.5'>Asset ID</TableHead>
@@ -218,6 +228,15 @@ export function PublicationsPage() {
                       <TableRow key={pub.id} className='hover:bg-muted/40 transition-colors border-b border-border/40'>
                         <TableCell className='py-3 pl-4'>{getPlatformBadge(pub.platform)}</TableCell>
                         <TableCell className='py-3'>{getStatusBadge(pub.status)}</TableCell>
+                        <TableCell className='text-xs text-foreground py-3 max-w-44 truncate' title={pub.title ?? ''}>
+                          {pub.title ?? '-'}
+                        </TableCell>
+                        <TableCell className='text-xs text-muted-foreground py-3 max-w-64 truncate' title={pub.hook ?? ''}>
+                          {pub.hook ?? '-'}
+                        </TableCell>
+                        <TableCell className='text-xs text-muted-foreground py-3 max-w-44 truncate' title={[pub.voice, pub.avatar].filter(Boolean).join(' • ')}>
+                          {[pub.voice, pub.avatar].filter(Boolean).join(' • ') || '-'}
+                        </TableCell>
                         <TableCell className='text-xs text-muted-foreground whitespace-nowrap py-3'>
                           {pub.scheduled_for ? (
                             <div className='flex items-center gap-1.5'>

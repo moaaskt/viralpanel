@@ -61,6 +61,10 @@ export interface Publication {
   published_at?: string;
   url?: string;
   status: string;
+  title?: string;
+  hook?: string;
+  voice?: string;
+  avatar?: string;
 }
 
 export interface Asset {

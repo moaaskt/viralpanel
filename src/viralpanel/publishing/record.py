@@ -10,7 +10,12 @@ Regras:
   já existe uma linha ``published`` -> devolve a existente (idempotente,
   sem duplicar); existe uma linha ``scheduled`` e o novo status é
   ``published`` -> atualiza a linha (preenche ``published_at``/``url``)
-  em vez de criar outra; caso contrário, insere uma linha nova.
+  em vez de criar outra; existe uma linha ``scheduled`` e o novo status é
+  ``cancelled`` -> atualiza a linha para ``cancelled`` (mantém
+  ``scheduled_for``) em vez de criar outra; caso contrário, insere uma
+  linha nova. "cancelled" cobre agendamento suspenso/cancelado (ex.:
+  tubarão 11/12 e lua 12/12, que foram agendados e depois cancelados
+  antes de ir ao ar).
 - ``record_publication`` só faz ``add``/``flush`` — quem chama dá o commit.
   Assim, uma falha no registro nunca derruba a publicação em si.
 - ``ensure_manual_asset_chain`` cria a cadeia ``SourceVideo -> Script ->
@@ -100,6 +105,20 @@ def record_publication(
             )
             return scheduled
 
+    if status == "cancelled":
+        scheduled = next((r for r in existing if r.status == "scheduled"), None)
+        if scheduled is not None:
+            scheduled.status = "cancelled"
+            scheduled.url = url or scheduled.url
+            db.flush()
+            logger.info(
+                "Publicação %s/%s atualizada de scheduled para cancelled (%s).",
+                asset.id,
+                platform,
+                scheduled.id,
+            )
+            return scheduled
+
     pub = Publication(
         asset_id=asset.id,
         platform=platform,
@@ -125,13 +144,17 @@ def ensure_manual_asset_chain(
     script_text: str | None,
     source_url: str,
     duration_seconds: float | None = None,
+    voice: str | None = None,
+    avatar: str | None = None,
 ) -> Asset:
     """Cria (ou reutiliza) a cadeia SourceVideo -> Script -> Asset.
 
     ``source_url`` vira o ``SourceVideo.url`` (único): usar a primeira URL
     pública conhecida do vídeo. Tudo é marcado com
-    ``origin="manual_backfill"``. Não dá commit: quem chama decide quando
-    persistir.
+    ``origin="manual_backfill"``. ``voice`` e ``avatar`` (quando
+    informados) ficam em ``Script.metadata_json`` para a tela de
+    Publicações mostrar quem narrou e qual selo foi usado. Não dá commit:
+    quem chama decide quando persistir.
     """
     asset = find_asset_by_video_path(db, video_file)
     if asset is not None:
@@ -151,11 +174,16 @@ def ensure_manual_asset_chain(
         db.add(source)
         db.flush()
 
+    script_metadata: dict = {"origin": "manual_backfill", "title": title}
+    if voice:
+        script_metadata["voice"] = voice
+    if avatar:
+        script_metadata["avatar"] = avatar
     script = Script(
         source_video_id=source.id,
         hook=hook,
         script_text=script_text,
-        metadata_json={"origin": "manual_backfill", "title": title},
+        metadata_json=script_metadata,
     )
     db.add(script)
     db.flush()

@@ -24,6 +24,14 @@ Uso (a partir de ~/workspace/viralpanel, com o venv ativo):
     # A URL pode ficar vazia quando ainda não existe (ex.: TikTok antes do
     # dispatch): --publication tiktok:
 
+    # Vídeo agendado e depois cancelado/suspenso (tubarão 11/12, lua 12/12):
+    # --cancelled-for marca a linha como cancelled mantendo o horário
+    # original do agendamento; a URL pode ficar vazia.
+    # Voz e avatar vão para Script.metadata_json (--voice/--avatar):
+    #   vaca: --voice "Voice A (avocado_v2:vdc_5723_pt_br, placeholder)"
+    #         --avatar "avatar oficial Zunto (círculo)"
+    #   tubarão/lua: --voice "original ViralPanel (pt-BR-AntonioNeural)"
+
     python scripts/backfill_manual_publications.py ... --dry-run
 
 Idempotente: rodar de novo não duplica nada (reutiliza o Asset pelo
@@ -100,6 +108,14 @@ def main() -> int:
                         help="ISO 8601 da publicação (ex.: 2026-12-10T12:00:00-03:00).")
     parser.add_argument("--scheduled-for", default="",
                         help="ISO 8601 do agendamento (em vez de --published-at).")
+    parser.add_argument("--cancelled-for", default="",
+                        help="ISO 8601 do agendamento original cancelado/suspenso "
+                        "(em vez de --published-at/--scheduled-for; a linha "
+                        "fica com status cancelled mantendo o horário).")
+    parser.add_argument("--voice", default="",
+                        help="Voz da narração (vai para Script.metadata_json).")
+    parser.add_argument("--avatar", default="",
+                        help="Avatar/selo usado (vai para Script.metadata_json).")
     parser.add_argument("--publication", action="append", default=[],
                         help="plataforma:url (repetir por plataforma; URL pode "
                         "ficar vazia se agendado e ainda sem URL).")
@@ -113,9 +129,10 @@ def main() -> int:
             result.update({"success": False, "error": f"Arquivo não encontrado: {video}"})
             print(json.dumps(result, ensure_ascii=False))
             return 1
-        if bool(args.published_at) == bool(args.scheduled_for):
+        if sum(bool(x) for x in (args.published_at, args.scheduled_for, args.cancelled_for)) != 1:
             result.update({"success": False,
-                           "error": "Informe exatamente um: --published-at ou --scheduled-for."})
+                           "error": "Informe exatamente um: --published-at, "
+                           "--scheduled-for ou --cancelled-for."})
             print(json.dumps(result, ensure_ascii=False))
             return 1
         if not args.publication:
@@ -130,10 +147,18 @@ def main() -> int:
             print(json.dumps(result, ensure_ascii=False))
             return 1
 
-        status = "published" if args.published_at else "scheduled"
-        instant = parse_instant(args.published_at or args.scheduled_for)
+        if args.published_at:
+            status = "published"
+            instant = parse_instant(args.published_at)
+        elif args.scheduled_for:
+            status = "scheduled"
+            instant = parse_instant(args.scheduled_for)
+        else:
+            status = "cancelled"
+            instant = parse_instant(args.cancelled_for)
         published_at = instant if status == "published" else None
-        scheduled_for = instant if status == "scheduled" else None
+        # Cancelado mantém o horário do agendamento original em scheduled_for.
+        scheduled_for = instant if status in ("scheduled", "cancelled") else None
         for platform, url in pubs:
             if status == "published" and not url:
                 result.update({"success": False,
@@ -172,6 +197,8 @@ def main() -> int:
                 script_text=script_text or None,
                 source_url=args.source_url,
                 duration_seconds=duration,
+                voice=args.voice or None,
+                avatar=args.avatar or None,
             )
             rows = []
             for platform, url in pubs:

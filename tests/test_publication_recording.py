@@ -347,3 +347,160 @@ def test_backfill_rejects_both_instants(
     ])
     assert code == 1
     assert out["success"] is False
+
+
+def test_record_publication_upgrades_scheduled_to_cancelled(
+    db_session: Session, asset: Asset
+):
+    scheduled = record_publication(
+        db_session, asset, "youtube", status="scheduled",
+        url="https://www.youtube.com/shorts/TyjJx5ZTUP0",
+        scheduled_for=datetime(2026, 12, 11, 22, 0, tzinfo=timezone.utc),
+    )
+    cancelled = record_publication(
+        db_session, asset, "youtube", status="cancelled",
+        url="https://www.youtube.com/shorts/TyjJx5ZTUP0",
+        scheduled_for=datetime(2026, 12, 11, 22, 0, tzinfo=timezone.utc),
+    )
+    db_session.commit()
+    assert cancelled.id == scheduled.id
+    assert cancelled.status == "cancelled"
+    assert cancelled.url == "https://www.youtube.com/shorts/TyjJx5ZTUP0"
+    assert cancelled.scheduled_for is not None  # horário original mantido
+    assert cancelled.published_at is None
+    assert db_session.query(Publication).count() == 1
+
+
+def test_record_publication_cancelled_direct_insert(
+    db_session: Session, asset: Asset
+):
+    pub = record_publication(
+        db_session, asset, "tiktok", status="cancelled",
+        scheduled_for=datetime(2026, 12, 11, 22, 0, tzinfo=timezone.utc),
+    )
+    db_session.commit()
+    assert pub.status == "cancelled"
+    assert pub.url is None
+    assert pub.published_at is None
+    assert db_session.query(Publication).count() == 1
+
+
+def test_ensure_manual_asset_chain_stores_voice_and_avatar(
+    db_session: Session, tmp_path: Path
+):
+    video = tmp_path / "lua.mp4"
+    video.write_bytes(b"fake")
+    asset = ensure_manual_asset_chain(
+        db_session,
+        video_file=video,
+        title="Lua — está fugindo da Terra",
+        hook="Você sabia que a Lua está fugindo da Terra?",
+        script_text="Você sabia que a Lua está fugindo da Terra?",
+        source_url="https://www.youtube.com/shorts/5srcirdZhvo",
+        voice="original ViralPanel (pt-BR-AntonioNeural)",
+        avatar="avatar oficial Zunto (círculo)",
+    )
+    db_session.commit()
+    script = db_session.query(Script).one()
+    assert script.id == asset.script_id
+    assert script.metadata_json["voice"] == "original ViralPanel (pt-BR-AntonioNeural)"
+    assert script.metadata_json["avatar"] == "avatar oficial Zunto (círculo)"
+    assert script.metadata_json["title"] == "Lua — está fugindo da Terra"
+
+
+def test_backfill_cancelled_for_shark(
+    monkeypatch, db_session: Session, tmp_path: Path
+):
+    _patch_session_local(monkeypatch, db_session)
+    video = tmp_path / "zunto-tubarao-um-fato.mp4"
+    video.write_bytes(b"fake")
+    argv = [
+        "--video-file", str(video),
+        "--title", "Tubarões antes das árvores",
+        "--hook", "Você sabia que os tubarões já nadavam na Terra antes das árvores existirem?",
+        "--script-text", "Você sabia que os tubarões já nadavam na Terra antes das árvores existirem?",
+        "--source-url", "https://www.youtube.com/shorts/TyjJx5ZTUP0",
+        "--cancelled-for", "2026-12-11T19:00:00-03:00",
+        "--voice", "original ViralPanel (pt-BR-AntonioNeural)",
+        "--avatar", "avatar oficial Zunto (círculo)",
+        "--publication", "youtube:https://www.youtube.com/shorts/TyjJx5ZTUP0",
+        "--publication", "facebook:",
+        "--publication", "tiktok:",
+    ]
+    code, out = _run_backfill(monkeypatch, argv)
+    assert code == 0
+    assert out["success"] is True
+    assert out["status"] == "cancelled"
+    pubs = db_session.query(Publication).all()
+    assert len(pubs) == 3
+    assert all(p.status == "cancelled" for p in pubs)
+    assert all(p.published_at is None for p in pubs)
+    assert all(p.scheduled_for is not None for p in pubs)
+    youtube = next(p for p in pubs if p.platform == "youtube")
+    assert youtube.url == "https://www.youtube.com/shorts/TyjJx5ZTUP0"
+    script = db_session.query(Script).one()
+    assert script.metadata_json["voice"] == "original ViralPanel (pt-BR-AntonioNeural)"
+
+
+def test_backfill_rejects_three_instants(
+    monkeypatch, db_session: Session, tmp_path: Path
+):
+    _patch_session_local(monkeypatch, db_session)
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"fake")
+    code, out = _run_backfill(monkeypatch, [
+        "--video-file", str(video),
+        "--title", "X",
+        "--source-url", "https://example.com/x",
+        "--published-at", "2026-12-10T12:00:00-03:00",
+        "--cancelled-for", "2026-12-11T19:00:00-03:00",
+        "--publication", "tiktok:https://example.com/t",
+    ])
+    assert code == 1
+    assert out["success"] is False
+
+
+def test_list_publications_enriches_title_hook_voice_avatar(
+    db_session: Session, tmp_path: Path
+):
+    from fastapi.testclient import TestClient
+
+    from viralpanel.api.app import create_app
+    from viralpanel.database import get_db_session
+
+    video = tmp_path / "vaca.mp4"
+    video.write_bytes(b"fake")
+    asset = ensure_manual_asset_chain(
+        db_session,
+        video_file=video,
+        title="Vaca — 5 segredos",
+        hook="Você sabia que as vacas têm uma melhor amiga?",
+        script_text="Você sabia que as vacas têm uma melhor amiga?",
+        source_url="https://www.tiktok.com/@zunto.ofc/video/7717802990119177492",
+        voice="Voice A (avocado_v2:vdc_5723_pt_br, placeholder)",
+        avatar="avatar oficial Zunto (círculo)",
+    )
+    record_publication(
+        db_session, asset, "instagram", status="published",
+        url="https://www.instagram.com/reel/DgyLWVRMUlI/", published_at=NOW,
+    )
+    db_session.commit()
+
+    app = create_app()
+
+    def _override_get_db():
+        yield db_session
+
+    app.dependency_overrides[get_db_session] = _override_get_db
+    with TestClient(app) as client:
+        res = client.get("/api/publications")
+    assert res.status_code == 200
+    data = res.json()
+    assert len(data) == 1
+    row = data[0]
+    assert row["platform"] == "instagram"
+    assert row["status"] == "published"
+    assert row["title"] == "Vaca — 5 segredos"
+    assert row["hook"] == "Você sabia que as vacas têm uma melhor amiga?"
+    assert row["voice"] == "Voice A (avocado_v2:vdc_5723_pt_br, placeholder)"
+    assert row["avatar"] == "avatar oficial Zunto (círculo)"

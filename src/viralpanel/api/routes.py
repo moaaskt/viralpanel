@@ -254,15 +254,47 @@ def list_publications(
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db_session),
-) -> List[Publication]:
-    """List publications and schedules."""
+) -> List[PublicationSchema]:
+    """List publications and schedules.
+
+    Enriquece cada linha com tema, gancho, voz e avatar da cadeia
+    Asset -> Script, para a tela de Publicações espelhar o histórico
+    real (inclusive vídeos postados fora do pipeline, via backfill).
+    """
     stmt = select(Publication)
     if asset_id:
         stmt = stmt.where(Publication.asset_id == asset_id)
     if platform:
         stmt = stmt.where(Publication.platform == platform)
     stmt = stmt.order_by(Publication.published_at.desc().nullslast()).offset(offset).limit(limit)
-    return list(db.scalars(stmt).all())
+    rows = list(db.scalars(stmt).all())
+    enriched: List[PublicationSchema] = []
+    for pub in rows:
+        title = hook = voice = avatar = None
+        asset = db.get(Asset, pub.asset_id) if pub.asset_id else None
+        script = db.get(Script, asset.script_id) if asset and asset.script_id else None
+        if script is not None:
+            meta = script.metadata_json or {}
+            title = meta.get("title")
+            hook = script.hook
+            voice = meta.get("voice")
+            avatar = meta.get("avatar")
+        enriched.append(
+            PublicationSchema(
+                id=pub.id,
+                asset_id=pub.asset_id,
+                platform=pub.platform,
+                scheduled_for=pub.scheduled_for,
+                published_at=pub.published_at,
+                url=pub.url,
+                status=pub.status,
+                title=title,
+                hook=hook,
+                voice=voice,
+                avatar=avatar,
+            )
+        )
+    return enriched
 
 
 @router.get("/assets", response_model=List[AssetSchema])
