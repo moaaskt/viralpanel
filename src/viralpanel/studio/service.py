@@ -179,8 +179,14 @@ class StudioService:
                 avatar_config=self.avatar_config,
                 composition=self.composition,
                 layout=effective_layout,
-                hook_text=script.hook,
-                cta_text=(script.metadata_json or {}).get("cta") if isinstance(script.metadata_json, dict) else None,
+                # PADRÃO v8 DA ABELHA (11/12): SEM caixa de gancho no topo e
+                # SEM CTA duplicado no topo — o gancho é o primeiro cartão da
+                # legenda e o CTA é o cartão final da legenda. O overlay de
+                # gancho/CTA continua disponível via render explícito
+                # (StudioRenderRequest com hook_text/cta_text), mas o caminho
+                # padrão de produção nunca o emite.
+                hook_text=None,
+                cta_text=None,
             )
 
             if hasattr(self.renderer, "render_from_request"):

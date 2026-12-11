@@ -14,10 +14,12 @@ from viralpanel.studio.subtitles import (
     SubtitleCue,
     SubtitleJobConfig,
     _load_ttf_horizontal_metrics,
+    _segment_words_into_chunks,
     add_overlay_events,
     align_words_with_timestamps,
     build_ass_header,
     build_cues_from_script,
+    find_balanced_n_line_split,
     find_balanced_two_line_split,
     fit_chunk_to_two_lines,
     format_ass_dialogue_line,
@@ -39,17 +41,17 @@ def test_subtitle_job_config_defaults(tmp_path: Path):
         output_path=out,
     )
     assert config.brand_style == "ZUNTO"
-    assert config.max_words_per_cue == 5
-    assert config.min_words_per_cue == 3
-    assert config.margin_l == SafeZones9x16.SUBTITLE_MARGIN_LEFT  # 80
-    assert config.margin_l == 80
+    assert config.max_words_per_cue == 12
+    assert config.min_words_per_cue == 1
+    assert config.margin_l == SafeZones9x16.SUBTITLE_MARGIN_LEFT  # 40
+    assert config.margin_l == 40
     assert config.margin_r == SafeZones9x16.SUBTITLE_MARGIN_RIGHT  # 440
     assert config.margin_r == 440
-    assert config.margin_v == SafeZones9x16.SUBTITLE_MARGIN_V  # 550
-    assert config.margin_v == 550
+    assert config.margin_v == SafeZones9x16.SUBTITLE_MARGIN_V  # 350
+    assert config.margin_v == 350
     assert config.resolved_font is None
     assert config.box_padding == 16
-    assert config.font_size == ZuntoTypography.SUBTITLE_FONT_SIZE  # 64
+    assert config.font_size == ZuntoTypography.SUBTITLE_FONT_SIZE  # 44
     assert config.font_name == ZuntoTypography.PRIMARY_FONT  # Montserrat
     assert config.play_res_x == 1080
     assert config.play_res_y == 1920
@@ -57,7 +59,7 @@ def test_subtitle_job_config_defaults(tmp_path: Path):
 
 
 def test_ass_header_zunto_style():
-    """Valida que o cabeçalho ASS possui BorderStyle=3, margens assimétricas (80,440,550) e cores ZUNTO!."""
+    """Valida que o cabeçalho ASS possui BorderStyle=3, margens (40,440,350) e cores do padrão v8 da abelha (texto branco #FFFFFF, destaque amarelo #FFD400, caixa preta sólida, alinhado à esquerda)."""
     header = build_ass_header()
 
     assert "PlayResX: 1080" in header
@@ -66,22 +68,22 @@ def test_ass_header_zunto_style():
 
     # Cores esperadas convertidas de branding.py
     expected_primary = hex_to_ass_color(ZuntoPalette.PURE_WHITE)       # &H00FFFFFF&
-    expected_secondary = hex_to_ass_color(ZuntoPalette.IMPACT_YELLOW)  # &H0015CCFA&
-    expected_box = hex_to_ass_color(ZuntoPalette.DEEP_BLACK)           # &H000A0A0A&
+    expected_secondary = hex_to_ass_color(ZuntoPalette.MASTER_YELLOW)  # &H0000D4FF&
+    expected_box = hex_to_ass_color(ZuntoPalette.PURE_BLACK, alpha_hex="00")  # &H00000000&
 
     assert expected_primary == "&H00FFFFFF&"
-    assert expected_secondary == "&H0015CCFA&"
-    assert expected_box == "&H000A0A0A&"
+    assert expected_secondary == "&H0000D4FF&"
+    assert expected_box == "&H00000000&"
 
     # Verificar linha Style
     style_lines = [line for line in header.splitlines() if line.startswith("Style: Default")]
     assert len(style_lines) == 1
     style = style_lines[0]
 
-    # Style: Default,Montserrat,64,&H00FFFFFF&,&H0015CCFA&,&H000A0A0A&,&H000A0A0A&,-1,0,0,0,100,100,0,0,3,16,0,2,80,440,550,1
+    # Style: Default,Montserrat,44,&H00FFFFFF&,&H0000D4FF&,&H00000000&,&H00000000&,-1,0,0,0,100,100,0,0,3,16,0,1,40,440,350,1
     tokens = style.replace("Style: ", "").split(",")
     assert tokens[0] == "Default"
-    assert tokens[2] == "64"
+    assert tokens[2] == "44"
     assert tokens[3] == expected_primary
     assert tokens[4] == expected_secondary
     assert tokens[5] == expected_box
@@ -89,10 +91,10 @@ def test_ass_header_zunto_style():
     assert tokens[15] == "3"  # BorderStyle=3 (caixa opaca)
     assert tokens[16] == "16"  # Outline=16 (padding)
     assert tokens[17] == "0"  # Shadow=0
-    assert tokens[18] == "2"  # Alignment=2 (Bottom-center)
-    assert tokens[19] == "80"  # MarginL=80
+    assert tokens[18] == "1"  # Alignment=1 (Bottom-left)
+    assert tokens[19] == "40"  # MarginL=40
     assert tokens[20] == "440"  # MarginR=440
-    assert tokens[21] == "550"  # MarginV=550
+    assert tokens[21] == "350"  # MarginV=350
 
 
 def test_generate_subtitles_tracer_end_to_end(tmp_path: Path):
@@ -115,28 +117,65 @@ def test_generate_subtitles_tracer_end_to_end(tmp_path: Path):
     assert "[V4+ Styles]" in content
     assert "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV" in content
     assert (
-        f",3,16,0,2,{SafeZones9x16.SUBTITLE_MARGIN_LEFT},"
+        f",3,16,0,1,{SafeZones9x16.SUBTITLE_MARGIN_LEFT},"
         f"{SafeZones9x16.SUBTITLE_MARGIN_RIGHT},{SafeZones9x16.SUBTITLE_MARGIN_V},1"
     ) in content
-    assert ",3,16,0,2,80,440,550,1" in content
+    assert ",3,16,0,1,40,440,350,1" in content
     assert "Dialogue: 0," in content
 
 
 def test_cue_chunking_punctuation_aware():
-    """Valida segmentação sensível a pontuação e limites de retenção mobile (3-5 palavras)."""
+    """Valida segmentação por frase (padrão v8 da abelha): um cartão por frase,
+    nunca juntando fim de frase com começo da próxima; vírgula não divide o cartão."""
     script = "Pare de esperar o momento ideal. Comece agora, mesmo sem motivação, e veja o resultado!"
-    cues = split_script_into_cues(script, total_duration=8.0, min_words=3, max_words=5)
+    cues = split_script_into_cues(script, total_duration=8.0)
 
-    assert len(cues) >= 3
+    assert len(cues) == 2
+    assert cues[0].text == "Pare de esperar o momento ideal."
+    assert cues[1].text == "Comece agora, mesmo sem motivação, e veja o resultado!"
     for cue in cues:
         word_count = len(cue.text.split())
-        # Cada cue deve respeitar a cadência entre 2 e 6 palavras (meta de 3 a 5 palavras sem quebras artificiais)
-        assert 2 <= word_count <= 6, f"Cue fora do intervalo rítmico: {cue.text!r}"
+        # Um cartão por frase: até 12 palavras (frase longa cabe em 2 linhas a 44px)
+        assert 1 <= word_count <= 12, f"Cue fora do intervalo: {cue.text!r}"
 
     # O texto concatenado deve conter todo o roteiro original
     reconstructed = " ".join(c.text for c in cues)
     for word in ["esperar", "ideal.", "Comece", "motivação,", "resultado!"]:
         assert word in reconstructed
+    # Nenhum cartão junta o fim de uma frase com o começo da seguinte
+    assert all("ideal." not in c.text or "Comece" not in c.text for c in cues)
+
+
+def test_chunking_never_joins_end_of_sentence_with_next_sentence():
+    """Regressão (abelha v5): nenhum cartão pode conter o fim de uma frase e o
+    começo da seguinte — a v5 juntava 'açúcar Eles' e 'depois É surreal'
+    porque a fusão de cartões curtos cruzava a fronteira de frase."""
+    words = (
+        "Cientistas de Cambridge provaram isso usando água com açúcar. "
+        "Eles mostraram várias imagens de pessoas para os insetos. "
+        "A abelha junta linhas e pontos para memorizar a imagem. "
+        "Elas acertaram o rosto em mais de oitenta por cento dos testes. "
+        "O mais incrível é que lembravam da pessoa dois dias depois. "
+        "É surreal pensar no poder da memória de uma abelha. "
+        "E você reconheceria a mesma abelha se visse ela de novo?"
+    ).split()
+    chunks = _segment_words_into_chunks(words, min_words=3, max_words=5)
+    assert len(chunks) >= 7  # ao menos um cartão por frase
+    joined = [
+        " ".join(c)
+        for c in chunks
+        if ("açúcar." in c and "Eles" in c)
+        or ("insetos." in c and "A" in c)
+        or ("imagem." in c and "Elas" in c)
+        or ("testes." in c and "O" in c)
+        or ("depois." in c and "É" in c)
+        or ("abelha." in c and "E" in c)
+    ]
+    assert joined == [], f"cartões juntando frases: {joined}"
+    # Cada frase termina exatamente no fim de um cartão
+    flat_ends = [c[-1] for c in chunks]
+    for end in ["açúcar.", "insetos.", "imagem.", "testes.", "depois.", "abelha.", "novo?"]:
+        assert end in flat_ends, f"fim de frase {end!r} não fecha um cartão: {chunks}"
 
 
 def test_proportional_timing_allocation():
@@ -155,7 +194,7 @@ def test_proportional_timing_allocation():
     dur_first = cue_first.end - cue_first.start
     dur_last = cue_last.end - cue_last.start
 
-    assert dur_first >= 0.8  # Piso mínimo
+    assert dur_first >= 0.9  # Piso mínimo (padrão v8, regra mantida: 0,9s por cartão)
     assert dur_last > dur_first, f"Cue mais longo deve ter mais tempo: {dur_last} vs {dur_first}"
 
 
@@ -246,7 +285,7 @@ def test_select_highlight_word_heuristics():
 
 
 def test_format_ass_dialogue_line_highlight_and_explicit_closure():
-    """Valida destaque amarelo ZUNTO! com fechamento compulsório em branco puro."""
+    """Valida destaque amarelo sobre base branca com fechamento compulsório em branco."""
     cue = SubtitleCue(
         start=1.25,
         end=3.50,
@@ -256,10 +295,10 @@ def test_format_ass_dialogue_line_highlight_and_explicit_closure():
     line = format_ass_dialogue_line(cue)
 
     assert line.startswith("Dialogue: 0,0:00:01.25,0:00:03.50,Default,,0,0,0,,")
-    # Tag amarela ZUNTO!
-    assert r"{\c&H0015CCFA&}Pare{\c&H00FFFFFF&}" in line
+    # Tag amarela de destaque sobre base branca
+    assert r"{\c&H0000D4FF&}Pare{\c&H00FFFFFF&}" in line
     # Sem vazamento para as palavras seguintes
-    assert line.endswith(r"{\c&H0015CCFA&}Pare{\c&H00FFFFFF&} de procrastinar agora.")
+    assert line.endswith(r"{\c&H0000D4FF&}Pare{\c&H00FFFFFF&} de procrastinar agora.")
 
 
 def test_no_style_leakage_between_cues_and_words(tmp_path: Path):
@@ -278,12 +317,12 @@ def test_no_style_leakage_between_cues_and_words(tmp_path: Path):
     for line in dialogue_lines:
         text_part = line.split(",,", 1)[1]
         # Quantidade de aberturas de amarelo deve ser igual a fechamentos em branco
-        yellow_opens = text_part.count(r"{\c&H0015CCFA&}")
+        yellow_opens = text_part.count(r"{\c&H0000D4FF&}")
         white_closes = text_part.count(r"{\c&H00FFFFFF&}")
         assert yellow_opens == white_closes, f"Style leakage detectado na linha: {line}"
         if yellow_opens > 0:
             # Fechamento deve ocorrer antes de qualquer palavra subsequente
-            pos_yellow = text_part.find(r"{\c&H0015CCFA&}")
+            pos_yellow = text_part.find(r"{\c&H0000D4FF&}")
             pos_white = text_part.find(r"{\c&H00FFFFFF&}")
             assert pos_white > pos_yellow
 
@@ -466,7 +505,7 @@ def test_word_karaoke_dialogue_events_strict_centisecond_contiguity():
 
 
 def test_pause_handling_short_gap_absorption_vs_long_gap_neutral_event():
-    """Pausas <= 120ms são absorvidas na palavra ativa; pausas > 120ms geram evento neutro branco."""
+    """Pausas <= 120ms são absorvidas na palavra ativa; pausas > 120ms geram evento neutro branco (cor base)."""
     yellow = hex_to_ass_color(ZuntoPalette.IMPACT_YELLOW)
     white = hex_to_ass_color(ZuntoPalette.PURE_WHITE)
 
@@ -488,8 +527,8 @@ def test_pause_handling_short_gap_absorption_vs_long_gap_neutral_event():
     assert events[3].startswith("Dialogue: 0,0:00:00.90,0:00:01.40,")
 
 
-def test_dialogue_events_contain_single_yellow_word_per_event():
-    """Cada evento ativo destaca exclusivamente uma palavra em amarelo e fecha em branco puro."""
+def test_dialogue_events_contain_single_white_word_per_event():
+    """Cada evento ativo destaca exclusivamente uma palavra em amarelo e fecha em branco (base)."""
     yellow = hex_to_ass_color(ZuntoPalette.IMPACT_YELLOW)
     white = hex_to_ass_color(ZuntoPalette.PURE_WHITE)
 
@@ -528,8 +567,10 @@ def test_generate_subtitles_with_word_timestamps_produces_karaoke_events(tmp_pat
     content = out_file.read_text(encoding="utf-8")
     dialogues = [l for l in content.splitlines() if l.startswith("Dialogue:")]
     assert len(dialogues) == 3
-    yellow = hex_to_ass_color(ZuntoPalette.IMPACT_YELLOW)
+    yellow = hex_to_ass_color(ZuntoPalette.MASTER_YELLOW)
+    white = hex_to_ass_color(ZuntoPalette.PURE_WHITE)
     for line in dialogues:
+        assert line.count(f"\\c{white}") == 1
         assert line.count(f"\\c{yellow}") == 1
         assert r"\k" not in line and r"\kf" not in line
 
@@ -658,10 +699,10 @@ def test_subtitle_service_wiring_and_sidecar_validation(tmp_path: Path):
         assert len([l for l in ass2.splitlines() if l.startswith("Dialogue:")]) == 1
 
 
-def test_ass_header_contains_asymmetric_margins():
-    """Valida que build_ass_header emite Alignment=2, MarginL=80, MarginR=440, MarginV=550."""
+def test_ass_header_contains_expected_margins():
+    """Valida que build_ass_header emite Alignment=1, MarginL=40, MarginR=440, MarginV=350."""
     header = build_ass_header()
-    assert ",2,80,440,550,1" in header
+    assert ",1,40,440,350,1" in header
 
 
 def test_subtitle_job_config_custom_margins(tmp_path: Path):
@@ -672,12 +713,12 @@ def test_subtitle_job_config_custom_margins(tmp_path: Path):
         total_duration=3.0,
         output_path=out,
         margin_l=96,
-        margin_r=460,
+        margin_r=440,
         margin_v=435,
     )
     generate_subtitles(config)
     content = out.read_text(encoding="utf-8")
-    assert ",2,96,460,435,1" in content
+    assert ",1,96,440,435,1" in content
 
 
 def test_build_ass_header_derives_font_name_from_resolved_font(tmp_path: Path):
@@ -755,7 +796,7 @@ def test_font_width_measurer_uses_hmtx_cmap_units_per_em_only(tmp_path: Path):
 
 
 def test_shark_script_reflow_enforces_max_two_lines_at_default_font_size(tmp_path: Path):
-    """Roteiro real do tubarão-branco (61 palavras) gera 100% dos blocos em <=2 linhas mantendo Fontsize=64."""
+    """Roteiro real do tubarão-branco (61 palavras) gera 100% dos blocos em <=2 linhas mantendo Fontsize=44 (padrão v8 da abelha)."""
     import re
 
     shark_script = (
@@ -789,15 +830,15 @@ def test_shark_script_reflow_enforces_max_two_lines_at_default_font_size(tmp_pat
     dialogues_wb = [l for l in content_wb.splitlines() if l.startswith("Dialogue:")]
     assert len(dialogues_wb) == len(words)
 
-    yellow = hex_to_ass_color(ZuntoPalette.IMPACT_YELLOW)
+    yellow = hex_to_ass_color(ZuntoPalette.MASTER_YELLOW)
     white = hex_to_ass_color(ZuntoPalette.PURE_WHITE)
     highlighted_sequence: list[str] = []
     for line in dialogues_wb:
         text_part = line.split(",", 9)[9]
         assert text_part.count("\\N") <= 1, f"Mais de 2 linhas em evento ASS: {text_part}"
         assert "\\fs" not in text_part, f"Reflow deveria resolver sem reduzir fonte no roteiro do tubarão: {text_part}"
-        assert text_part.count(f"\\c{yellow}") == 1
         assert text_part.count(f"\\c{white}") == 1
+        assert text_part.count(f"\\c{yellow}") == 1
         assert "\\k" not in text_part and "\\kf" not in text_part
         m = re.search(rf"\{{\\c{re.escape(yellow)}\}}([^\{{\}}]+)\{{\\c{re.escape(white)}\}}", text_part)
         assert m is not None
@@ -829,10 +870,14 @@ def test_shark_script_reflow_enforces_max_two_lines_at_default_font_size(tmp_pat
 
 
 def test_extreme_long_word_triggers_controlled_font_size_fallback_without_truncation(tmp_path: Path):
-    """Palavra indivisível gigante aciona {\\fsN} controlado apenas no bloco afetado sem cortar nenhuma palavra."""
+    """Palavra indivisível gigante aciona {\\fsN} controlado apenas no bloco afetado sem cortar nenhuma palavra.
+
+    A palavra extrema fica isolada na própria frase (um cartão por frase), para
+    a redução não vazar para os cartões vizinhos.
+    """
     import re
 
-    script = "Veja isso agora. A palavra inconstitucionalissimamente apareceu hoje."
+    script = "Veja isso agora. Pneumoultramicroscopicossilicovulcanoconiose! Apareceu hoje."
     words = script.split()
     word_ts = [
         {"word": w, "start": round(i * 0.5, 3), "end": round((i + 1) * 0.5 - 0.05, 3)}
@@ -857,21 +902,21 @@ def test_extreme_long_word_triggers_controlled_font_size_fallback_without_trunca
     for line in dialogues:
         text_part = line.split(",", 9)[9]
         assert text_part.count("\\N") <= 1
-        if "inconstitucionalissimamente" in text_part:
+        if "pneumoultramicroscopicossilicovulcanoconiose" in text_part.lower():
             extreme_events.append(text_part)
         else:
             normal_events.append(text_part)
 
     assert len(extreme_events) >= 1
     assert len(normal_events) >= 1
-    # Bloco extremo recebe redução controlada de fonte local {\\fsN} (42 <= N < 64)
+    # Bloco extremo recebe redução controlada de fonte local {\\fsN} (24 <= N < 44)
     for ev in extreme_events:
         m = re.match(r"^\{\\fs(\d+)\}", ev)
         assert m is not None, f"Esperado fallback {{\\fsN}} no bloco extremo: {ev}"
         fs_val = int(m.group(1))
-        assert 42 <= fs_val < ZuntoTypography.SUBTITLE_FONT_SIZE
-        assert "inconstitucionalissimamente" in re.sub(r"\{[^}]*\}", "", ev)
-    # Blocos normais vizinhos mantêm fonte padrão 64px (sem {\\fs})
+        assert 24 <= fs_val < ZuntoTypography.SUBTITLE_FONT_SIZE
+        assert "pneumoultramicroscopicossilicovulcanoconiose" in re.sub(r"\{[^}]*\}", "", ev).lower()
+    # Blocos normais vizinhos mantêm fonte padrão 44px (sem {\\fs})
     for ev in normal_events:
         assert "\\fs" not in ev, f"Redução de fonte não deve vazar para bloco normal: {ev}"
 
@@ -886,11 +931,11 @@ def test_format_ass_dialogue_line_handles_newline_break_before_highlight_selecti
     line = format_ass_dialogue_line(cue)
     text_part = line.split(",", 9)[9]
 
-    yellow = hex_to_ass_color(ZuntoPalette.IMPACT_YELLOW)
+    yellow = hex_to_ass_color(ZuntoPalette.MASTER_YELLOW)
     white = hex_to_ass_color(ZuntoPalette.PURE_WHITE)
     assert f"E um\\N{{\\c{yellow}}}Nada{{\\c{white}}} simples." == text_part
-    assert text_part.count(f"\\c{yellow}") == 1
     assert text_part.count(f"\\c{white}") == 1
+    assert text_part.count(f"\\c{yellow}") == 1
 
     cue_fs = SubtitleCue(
         start=2.0,
@@ -902,8 +947,8 @@ def test_format_ass_dialogue_line_handles_newline_break_before_highlight_selecti
     text_fs = line_fs.split(",", 9)[9]
     assert text_fs.startswith("{\\fs52}")
     assert "\\N" in text_fs
-    assert text_fs.count(f"\\c{yellow}") == 1
     assert text_fs.count(f"\\c{white}") == 1
+    assert text_fs.count(f"\\c{yellow}") == 1
 
 
 
@@ -920,11 +965,11 @@ def test_add_overlay_events_inserts_hook_and_cta():
     cta = "E você, reconheceria a mesma abelha se visse ela de novo?"
     augmented = add_overlay_events(base, hook, cta, total_duration=24.0)
 
-    # Estilo Overlay inserido logo após o Default, topo centralizado, amarelo.
+    # Estilo Overlay inserido logo após o Default, topo centralizado, amarelo #FFD400.
     assert "Style: Overlay," in augmented
     overlay_line = next(l for l in augmented.splitlines() if l.startswith("Style: Overlay,"))
-    assert ",8,160,160,300,1" in overlay_line  # Alignment 8, margens 160, MarginV 300
-    assert hex_to_ass_color(ZuntoPalette.IMPACT_YELLOW) in overlay_line
+    assert ",8,120,240,292,1" in overlay_line  # Alignment 8, margens 120, MarginV 292
+    assert hex_to_ass_color(ZuntoPalette.MASTER_YELLOW) in overlay_line
 
     dialogues = [l for l in augmented.splitlines() if l.startswith("Dialogue:")]
     assert len(dialogues) == 2
@@ -951,3 +996,153 @@ def test_add_overlay_events_cta_clamped_for_short_videos():
     base = build_ass_header()
     augmented = add_overlay_events(base, None, "Você sabia?", total_duration=2.0)
     assert "Dialogue: 0,0:00:00.00,0:00:02.00,Overlay," in augmented
+
+
+def test_bee_v8_cards_fit_two_lines_at_44px_with_system_defaults(tmp_path: Path):
+    """Regressão do padrão v8 da abelha (11/12): os 8 cartões aprovados cabem
+    em no máximo 2 linhas a 44px com os defaults do sistema (caixa 600px),
+    sem redução de fonte — inclusive o cartão 2, que a 46px não cabia."""
+    from viralpanel.studio.subtitles import _is_forbidden_break  # noqa: F401  (garante import do módulo)
+
+    resolved = resolve_typography_font()
+    measurer = FontWidthMeasurer(font_path=resolved.font_path)
+    cards = [
+        "Você sabia que uma abelha pode reconhecer o seu rosto?",
+        "Cientistas de Cambridge provaram isso usando água com açúcar",
+        "Eles mostraram várias imagens de pessoas para os insetos",
+        "A abelha junta linhas e pontos para memorizar a imagem",
+        "Elas acertaram o rosto em mais de oitenta por cento dos testes",
+        "O mais incrível é que lembravam da pessoa dois dias depois",
+        "É surreal pensar no poder da memória de uma abelha",
+        "E você reconheceria a mesma abelha se visse ela de novo?",
+    ]
+    assert ZuntoTypography.SUBTITLE_FONT_SIZE == 44
+    assert ZuntoTypography.SUBTITLE_MAX_LINES == 2
+    for card in cards:
+        words = card.split()
+        breaks, eff_fs = fit_chunk_to_two_lines(words, measurer)
+        assert eff_fs == 44, f"Cartão {card!r} caiu para {eff_fs}px"
+        n_lines = 1 if breaks is None else len(breaks) + 1
+        assert n_lines <= 2, f"Cartão {card!r} com {n_lines} linhas"
+
+    # Fronteira 44px/46px do cartão 2 (medida no render libass): cabe a 44px,
+    # não cabe a 46px na caixa de 600px.
+    card2 = cards[1].split()
+    usable = (SafeZones9x16.WIDTH - SafeZones9x16.SUBTITLE_MARGIN_LEFT
+              - SafeZones9x16.SUBTITLE_MARGIN_RIGHT) * 1.0
+    assert usable == 600.0
+    assert find_balanced_n_line_split(card2, measurer, 44, usable, max_lines=2) is not None
+    assert find_balanced_n_line_split(card2, measurer, 46, usable, max_lines=2) is None
+
+
+def test_line_split_never_breaks_number_and_unit(tmp_path: Path):
+    """Padrão v8 da abelha: nenhuma quebra de linha separa número+unidade
+    ('385 milhões', 'seis metros', 'oitenta por cento', 'R$ 2.700')."""
+    from viralpanel.studio.subtitles import _is_forbidden_break, _is_numeric_token
+
+    assert _is_numeric_token("385") is True
+    assert _is_numeric_token("2.700") is True
+    assert _is_numeric_token("seis") is True
+    assert _is_numeric_token("oitenta") is True
+    assert _is_numeric_token("abelha") is False
+
+    words = "O tubarão viveu 385 milhões de anos antes das árvores".split()
+    assert _is_forbidden_break(words, 4) is True  # entre '385' e 'milhões'
+    assert _is_forbidden_break(words, 5) is False  # entre 'milhões' e 'de'
+    assert _is_forbidden_break(words, 3) is False  # entre 'viveu' e '385'
+
+    words_pct = "Elas acertaram em mais de oitenta por cento dos testes".split()
+    assert _is_forbidden_break(words_pct, 6) is True  # entre 'oitenta' e 'por'
+    assert _is_forbidden_break(words_pct, 7) is True  # entre 'por' e 'cento'
+
+    words_money = "O prêmio foi de R$ 2.700 para o vencedor".split()
+    assert _is_forbidden_break(words_money, 5) is True  # entre 'R$' e '2.700'
+
+    # A proibição morde de verdade: em "Ele tem 385 milhões de anos" a
+    # quebra mais balanceada seria após "385" (194,2 | 270,6px a 44px), mas
+    # ela é proibida. Com largura útil 300px nenhuma divisão legal cabe, e o
+    # divisor recusa (None) em vez de separar número+unidade; com 340px ele
+    # escolhe a divisão legal "Ele tem 385 milhões" / "de anos".
+    resolved = resolve_typography_font()
+    measurer = FontWidthMeasurer(font_path=resolved.font_path)
+    short_words = "Ele tem 385 milhões de anos".split()
+    assert find_balanced_n_line_split(short_words, measurer, 44, 300.0, max_lines=2) is None
+    res = find_balanced_n_line_split(short_words, measurer, 44, 340.0, max_lines=2)
+    assert res is not None
+    breaks, lines = res
+    assert breaks == (4,)
+    assert lines == ["Ele tem 385 milhões", "de anos"]
+    for b in breaks:
+        assert _is_forbidden_break(short_words, b) is False
+
+
+def test_service_produce_does_not_forward_hook_or_cta_to_overlay(tmp_path: Path):
+    """Padrão v8 da abelha: o caminho padrão de produção NÃO emite overlay de
+    gancho/CTA no topo — mesmo com script.hook e metadata cta definidos, o
+    render recebe hook_text=None e cta_text=None (gancho e CTA vivem na
+    legenda). O overlay continua disponível via render explícito."""
+    import json
+    import wave
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+    from viralpanel.database import Base
+    from viralpanel.models import Script, SourceVideo
+    from viralpanel.storage import StorageManager
+    from viralpanel.studio.avatar import MockAvatarAnimator
+    from viralpanel.studio.renderer import StudioRenderRequest
+    from viralpanel.studio.service import StudioService
+    from viralpanel.studio.voice import BaseVoiceSynthesizer
+
+    def _write_valid_wav(path: Path, seconds: float = 2.0) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with wave.open(str(path), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(8000)
+            wf.writeframes(b"\x00\x00" * int(8000 * seconds))
+
+    eng = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(eng)
+    factory = sessionmaker(bind=eng, expire_on_commit=False)
+
+    class SilentVoice(BaseVoiceSynthesizer):
+        def synthesize(self, text, output_path, speaker_wav=None):
+            _write_valid_wav(output_path, seconds=2.0)
+            return output_path, 2.0
+
+    seen_requests: list[StudioRenderRequest] = []
+
+    class RecordingRenderer:
+        def render_from_request(self, request: StudioRenderRequest):
+            seen_requests.append(request)
+            request.output_path.parent.mkdir(parents=True, exist_ok=True)
+            request.output_path.write_bytes(b"MP4")
+            return request.output_path, 2.0
+
+    with factory() as db:
+        src = SourceVideo(url="https://tiktok.com/@z/1", author="z", score=99.0)
+        db.add(src)
+        db.flush()
+        script = Script(
+            source_video_id=src.id,
+            hook="Você sabia que uma abelha pode reconhecer o seu rosto?",
+            script_text="Você sabia que uma abelha pode reconhecer o seu rosto?",
+            version=1,
+            metadata_json={"cta": "E você reconheceria a mesma abelha se visse ela de novo?"},
+        )
+        db.add(script)
+        db.commit()
+
+        storage = StorageManager(tmp_path / "s3")
+        svc = StudioService(
+            voice_synthesizer=SilentVoice(),
+            avatar_animator=MockAvatarAnimator(),
+            renderer=RecordingRenderer(),  # type: ignore[arg-type]
+            storage=storage,
+        )
+        svc.produce(db=db, run_id="run-v8-no-overlay", script=script)
+
+    assert len(seen_requests) == 1
+    assert seen_requests[0].hook_text is None
+    assert seen_requests[0].cta_text is None

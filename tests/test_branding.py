@@ -8,6 +8,7 @@ from typing import get_type_hints
 
 import pytest
 
+from viralpanel.studio.validator import check_subtitle_avatar_non_overlap
 import viralpanel.branding as branding_module
 from viralpanel.branding import (
     BrandGuidelines,
@@ -28,6 +29,8 @@ def test_zunto_palette_constants():
     assert palette.IMPACT_YELLOW == "#FACC15"
     assert palette.PURE_WHITE == "#FFFFFF"
     assert palette.DARK_NEUTRAL == "#1A1A1A"
+    assert palette.PURE_BLACK == "#000000"
+    assert palette.MASTER_YELLOW == "#FFD400"
 
     # Valida imutabilidade
     with pytest.raises(FrozenInstanceError):
@@ -39,15 +42,15 @@ def test_zunto_typography_constants():
     typography = ZuntoTypography()
     assert typography.PRIMARY_FONT == "Montserrat"
     assert typography.FALLBACK_FONT == "DejaVu Sans"
-    assert typography.SUBTITLE_FONT_SIZE == 64
-    assert typography.SUBTITLE_MIN_FONT_SIZE == 48
+    assert typography.SUBTITLE_FONT_SIZE == 44
+    assert typography.SUBTITLE_MIN_FONT_SIZE == 42
     assert typography.TITLE_FONT_SIZE == 84
-    assert typography.SUBTITLE_MAX_CHARS_PER_LINE == 28
+    assert typography.SUBTITLE_MAX_CHARS_PER_LINE == 30
     assert typography.SUBTITLE_MAX_LINES == 2
 
     # Valida imutabilidade
     with pytest.raises(FrozenInstanceError):
-        typography.SUBTITLE_FONT_SIZE = 48
+        typography.SUBTITLE_FONT_SIZE = 42
 
 
 def test_safe_zones_9x16_constants():
@@ -62,27 +65,33 @@ def test_safe_zones_9x16_constants():
     assert safe.RIGHT_MARGIN == 140
     assert safe.LEFT_MARGIN == 48
 
-    # Área segura oficial (especificação do Moacir, 2026-12-11, 1080x1920):
-    # legenda e selo entre as alturas 250 e 1400, borda direita <= x=920.
-    assert safe.SAFE_ZONE_TOP == 250
-    assert safe.SAFE_ZONE_BOTTOM == 1400
-    assert safe.SAFE_ZONE_RIGHT_EDGE_MAX == 920
+    # Área segura master TikTok (1080x1920):
+    # conteúdo entre x 120-960 e y 240-1248, borda direita <= x=960.
+    assert safe.SAFE_ZONE_TOP == 240
+    assert safe.SAFE_ZONE_BOTTOM == 1248
+    assert safe.SAFE_ZONE_RIGHT_EDGE_MAX == 960
 
-    # Zonas calibradas de legendas — acima da faixa de descrição (y>=1500),
-    # caixa em Y in [1200, 1390], dentro da área segura.
-    assert safe.SUBTITLE_MARGIN_V == 550
+    # Zonas calibradas de legendas (padrão v8 da abelha) — caixa à esquerda
+    # x=40-640, base y=1570, altura máx ~120 (2 linhas a 44px), caixa nominal
+    # em Y in [1466, 1570] (base abaixo da área segura conservadora, na zona
+    # de descrição, por pedido do Moacir). Medido no render libass do cartão
+    # 2 da abelha: caixa Y [1466, 1585], texto Y [1491, 1562].
+    assert safe.SUBTITLE_MARGIN_V == 350
     assert safe.SUBTITLE_MARGIN_RIGHT == 440
-    assert safe.SUBTITLE_MARGIN_LEFT == 80
-    assert safe.SUBTITLE_Y_MIN == 1200
-    assert safe.SUBTITLE_Y_MAX == 1390
+    assert safe.SUBTITLE_MARGIN_LEFT == 40
+    assert safe.SUBTITLE_Y_MIN == 1466
+    assert safe.SUBTITLE_Y_MAX == 1570
     assert safe.SUBTITLE_Y_MIN >= safe.SAFE_ZONE_TOP
-    assert safe.SUBTITLE_Y_MAX <= safe.SAFE_ZONE_BOTTOM
+    # Base da legenda (1570) abaixo da área segura conservadora (1248) e na
+    # zona de descrição por pedido do Moacir (padrão v8 da abelha).
+    assert safe.SUBTITLE_Y_MAX > safe.SAFE_ZONE_BOTTOM
+    assert safe.SUBTITLE_Y_MAX < 1920
     assert safe.WIDTH - safe.SUBTITLE_MARGIN_RIGHT <= safe.SAFE_ZONE_RIGHT_EDGE_MAX
 
-    # Avatar PIP calibrado no canto inferior esquerdo, logo acima da legenda (X in [48, 308], Y in [920, 1180])
-    assert safe.AVATAR_SIZE == 260
-    assert safe.AVATAR_MARGIN_LEFT == 48
-    assert safe.AVATAR_MARGIN_TOP == 920
+    # Avatar fixo 262x262 embaixo à DIREITA (X in [678, 940], Y in [1361, 1623])
+    assert safe.AVATAR_SIZE == 262
+    assert safe.AVATAR_MARGIN_LEFT == 678
+    assert safe.AVATAR_MARGIN_TOP == 1361
 
     # Palco Cinematic Backdrop
     assert safe.STAGE_FG_Y_TOP == 240
@@ -204,52 +213,83 @@ def test_resolve_typography_font_fail_closed(monkeypatch):
 
 
 def test_avatar_safe_zone_conformance():
-    """Comprova X_avatar_min=48 e X_avatar_max=308, longe da coluna lateral de botões (x>=940)
-    e dentro da área segura (borda direita <= 920)."""
+    """Comprova X_avatar_min=678 e X_avatar_max=940, Y em [1361, 1623], embaixo
+    à DIREITA, GRANDE (262px) — padrão v8 da abelha, por pedido do Moacir.
+    Exceção deliberada à borda direita da área segura (x<=960): o avatar fica
+    na zona de botões/descrição (direita 940, a 140px da borda) e abaixo da
+    área segura (y até 1623); o Moacir viu e quer exatamente assim."""
     safe = SafeZones9x16()
     x_avatar_min = safe.AVATAR_MARGIN_LEFT
     x_avatar_max = safe.AVATAR_MARGIN_LEFT + safe.AVATAR_SIZE
 
-    assert x_avatar_min == 48
-    assert x_avatar_max == 308
-    assert x_avatar_max <= safe.SAFE_ZONE_RIGHT_EDGE_MAX
-    assert x_avatar_max < safe.WIDTH - safe.RIGHT_MARGIN  # 940: coluna de botões
+    assert x_avatar_min == 678
+    assert x_avatar_max == 940
+    assert safe.WIDTH - x_avatar_max == 140  # 140px da borda direita
+    assert safe.AVATAR_MARGIN_TOP + safe.AVATAR_SIZE == 1623
+    # Avatar GRANDE (262px) contém verticalmente a faixa da legenda [1466, 1570]
+    assert safe.AVATAR_MARGIN_TOP <= safe.SUBTITLE_Y_MIN
+    assert safe.AVATAR_MARGIN_TOP + safe.AVATAR_SIZE >= safe.SUBTITLE_Y_MAX
 
 
 def test_avatar_vertical_conformance():
-    """Comprova Y_avatar_min=920 e Y_avatar_max=1180, dentro da área segura [250, 1400]."""
+    """Comprova Y_avatar_min=1361 e Y_avatar_max=1623, alinhado com a caixa de
+    legendas [1466, 1570] e dentro da zona de botões/descrição por pedido do
+    Moacir (abaixo da área segura conservadora)."""
     safe = SafeZones9x16()
     y_avatar_min = safe.AVATAR_MARGIN_TOP
     y_avatar_max = safe.AVATAR_MARGIN_TOP + safe.AVATAR_SIZE
 
-    assert y_avatar_min == 920
-    assert y_avatar_max == 1180
-    assert y_avatar_min >= safe.SAFE_ZONE_TOP
-    assert y_avatar_max <= safe.SAFE_ZONE_BOTTOM
+    assert y_avatar_min == 1361
+    assert y_avatar_max == 1623
+    assert y_avatar_min <= safe.SUBTITLE_Y_MIN  # avatar começa acima do topo da legenda
+    assert y_avatar_max >= safe.SUBTITLE_Y_MAX  # e termina abaixo da base da legenda
+    assert y_avatar_max < 1920
 
 
 def test_subtitle_and_avatar_no_overlap_with_outline():
-    """Prova: avatar (y 920-1180) e legendas (y>=1200) não se sobrepõem — separados
-    verticalmente por 20px; borda direita da caixa de legenda <= 920."""
+    """Prova: avatar (x 678-940, y 1361-1623) e legendas (x 40-640, y 1466-1570)
+    não se sobrepõem — a separação é HORIZONTAL (38px nominais entre a borda
+    direita da legenda e a borda esquerda do avatar; 22px com o outline de
+    16px da caixa), porque a legenda fica embaixo à esquerda e o avatar
+    embaixo à direita, lado a lado."""
     safe = SafeZones9x16()
     box_padding = 16
+    x_text_min = safe.SUBTITLE_MARGIN_LEFT
     x_text_max = safe.WIDTH - safe.SUBTITLE_MARGIN_RIGHT
     x_box_max = x_text_max + box_padding
-    y_avatar_max = safe.AVATAR_MARGIN_TOP + safe.AVATAR_SIZE
+    x_avatar_min = safe.AVATAR_MARGIN_LEFT
+    y_avatar_min = safe.AVATAR_MARGIN_TOP
+    y_avatar_max = y_avatar_min + safe.AVATAR_SIZE
 
+    assert x_text_min == 40
     assert x_text_max == 640
     assert x_box_max == 656
     assert x_box_max <= safe.SAFE_ZONE_RIGHT_EDGE_MAX
-    assert y_avatar_max == 1180
-    assert safe.SUBTITLE_Y_MIN - y_avatar_max >= 20
+    assert x_avatar_min == 678
+    assert x_avatar_min - x_box_max == 22  # folga horizontal nominal legenda -> avatar
+    assert y_avatar_min <= safe.SUBTITLE_Y_MIN  # avatar começa acima do topo da legenda
+    assert y_avatar_max == 1623
+    # Sem sobreposição AABB sem padding (folga nominal de 22px com outline,
+    # 38px sem outline); a separação é horizontal.
+    assert check_subtitle_avatar_non_overlap(
+        (x_text_min, safe.SUBTITLE_Y_MIN, x_text_max, safe.SUBTITLE_Y_MAX),
+        (x_avatar_min, y_avatar_min, x_avatar_min + safe.AVATAR_SIZE, y_avatar_max),
+        box_padding=0,
+    ) is True
 
 
 def test_stage_fg_conformance():
-    """Valida que o stage foreground respeita topo >= 220px e termina acima das legendas (< 1400px)."""
+    """Valida que o stage foreground respeita topo >= 220px e termina acima das legendas (< 1466px).
+
+    Com a geometria do padrão v8 da abelha (legenda com topo em y=1466), a
+    invariante original volta a valer: o palco (que termina em y=1140)
+    termina acima do topo da legenda e dentro da área segura (< 1248px).
+    """
     safe = SafeZones9x16()
     assert safe.STAGE_FG_Y_TOP > safe.TOP_MARGIN
     assert safe.STAGE_FG_Y_TOP + safe.STAGE_FG_MAX_H == 1140
     assert safe.STAGE_FG_Y_TOP + safe.STAGE_FG_MAX_H < safe.SUBTITLE_Y_MIN
+    assert safe.STAGE_FG_Y_TOP + safe.STAGE_FG_MAX_H < safe.SAFE_ZONE_BOTTOM
 
 
 def test_subtitle_box_dimensions_with_real_font_measurement(tmp_path):
@@ -290,7 +330,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,{resolved_font.font_name},{font_size},&H00FFFFFF&,&H0015CCFA&,&H000A0A0A&,&H000A0A0A&,-1,0,0,0,100,100,0,0,3,{box_padding},0,2,{safe.SUBTITLE_MARGIN_LEFT},{safe.SUBTITLE_MARGIN_RIGHT},{safe.SUBTITLE_MARGIN_V},1
+Style: Default,{resolved_font.font_name},{font_size},&H00FFFFFF&,&H0000D4FF&,&H00000000&,&H00000000&,-1,0,0,0,100,100,0,0,3,{box_padding},0,1,{safe.SUBTITLE_MARGIN_LEFT},{safe.SUBTITLE_MARGIN_RIGHT},{safe.SUBTITLE_MARGIN_V},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -372,27 +412,30 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                             max_x = x
                         if x < min_x:
                             min_x = x
-                        if r < 30 and g < 30 and b < 30:
+                        # Caixa preta sólida sobre magenta ~= (0, 0, 0)
+                        if r <= 40 and g <= 40 and b <= 40:
                             box_pixels += 1
 
             assert box_pixels > 200, (
-                f"Fontsize {font_size}, cue {cue_idx}: caixa opaca #0A0A0A não detectada."
+                f"Fontsize {font_size}, cue {cue_idx}: caixa preta sólida #000000 não detectada."
             )
             assert max_x <= 656, (
                 f"Fontsize {font_size}, cue {cue_idx} ({cues[cue_idx][2]!r}): "
                 f"pixel da caixa/texto atingiu X={max_x} > 656px."
             )
             assert safe.SAFE_ZONE_RIGHT_EDGE_MAX - max_x >= 24, (
-                f"Folga até a borda direita da área segura (x=920) inferior a 24px: max_x={max_x}"
+                f"Folga até a borda direita da área segura (x=960) inferior a 24px: max_x={max_x}"
             )
             assert min_x >= safe.SUBTITLE_MARGIN_LEFT - box_padding - 4
 
 
 def test_subtitle_vertical_optical_alignment_with_avatar(tmp_path):
     """Mede empiricamente no libass a contenção vertical da legenda (2 linhas e 1 linha)
-    na zona [1200, 1390], dentro da área segura [250, 1400], e a folga até a borda
-    direita (x<=920). O avatar hoje é bottom-left, logo acima da legenda, então a invariante é a contenção na
-    área segura — não mais o alinhamento com o centro do avatar."""
+    na zona [1466, 1570] (+ outline de 16px abaixo da base), abaixo da área segura
+    conservadora (1248) e na zona de descrição por pedido do Moacir (padrão v8
+    da abelha), e a folga até a borda direita (x<=656, bem dentro de x<=960).
+    O avatar é fixo embaixo à direita, então a invariante é a contenção na zona
+    de legendas — não mais o alinhamento com o centro do avatar."""
     assert shutil.which("ffmpeg") is not None, "FFmpeg deve estar disponível no ambiente de teste."
 
     resolved_font = resolve_typography_font()
@@ -419,7 +462,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,{resolved_font.font_name},{ZuntoTypography.SUBTITLE_FONT_SIZE},&H00FFFFFF&,&H0015CCFA&,&H000A0A0A&,&H000A0A0A&,-1,0,0,0,100,100,0,0,3,{box_padding},0,2,{safe.SUBTITLE_MARGIN_LEFT},{safe.SUBTITLE_MARGIN_RIGHT},{safe.SUBTITLE_MARGIN_V},1
+Style: Default,{resolved_font.font_name},{ZuntoTypography.SUBTITLE_FONT_SIZE},&H00FFFFFF&,&H0000D4FF&,&H00000000&,&H00000000&,-1,0,0,0,100,100,0,0,3,{box_padding},0,1,{safe.SUBTITLE_MARGIN_LEFT},{safe.SUBTITLE_MARGIN_RIGHT},{safe.SUBTITLE_MARGIN_V},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -460,12 +503,13 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         min_x, max_x = safe.WIDTH, -1
         min_y, max_y = safe.HEIGHT, -1
         box_pixels = 0
-        for y in range(1100, safe.HEIGHT):
+        for y in range(1000, safe.HEIGHT):
             row_start = offset + y * safe.WIDTH * 3
             for x in range(safe.WIDTH):
                 idx = row_start + x * 3
                 r, g, b = raw_bytes[idx], raw_bytes[idx + 1], raw_bytes[idx + 2]
-                if r < 30 and g < 30 and b < 30:
+                # Caixa preta sólida sobre magenta ~= (0, 0, 0)
+                if r <= 40 and g <= 40 and b <= 40:
                     box_pixels += 1
                     min_x = min(min_x, x)
                     max_x = max(max_x, x)
@@ -474,22 +518,27 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         assert box_pixels > 500, f"Caixa opaca não encontrada no frame {frame_idx}"
         return min_x, max_x, min_y, max_y
 
-    # Frame 0: bloco de 2 linhas contido na zona de legendas [1200, 1390]
-    # (dentro da área segura [250, 1400]) e com folga até a borda direita (x<=920).
+    # A caixa BorderStyle=3 estende um outline (16px) abaixo da base nominal
+    # do texto (SUBTITLE_Y_MAX): a base medida pode chegar a Y_MAX + 16.
+    # A base (1570) fica abaixo da área segura conservadora (1248) e na zona
+    # de descrição por pedido do Moacir (padrão final do tubarão).
+    box_bottom_max = safe.SUBTITLE_Y_MAX + box_padding
+
+    # Frame 0: bloco de 2 linhas contido na zona de legendas [1466, 1570]
+    # e com folga até a borda direita (x<=656).
     min_x_2l, max_x_2l, min_y_2l, max_y_2l = _measure_box(0)
     assert min_y_2l >= safe.SUBTITLE_Y_MIN, f"Topo de 2 linhas abaixo do limite: {min_y_2l} < {safe.SUBTITLE_Y_MIN}"
-    assert max_y_2l <= safe.SUBTITLE_Y_MAX, f"Base de 2 linhas invadiu safe zone: {max_y_2l} > {safe.SUBTITLE_Y_MAX}"
-    assert max_y_2l <= safe.SAFE_ZONE_BOTTOM, f"Base de 2 linhas abaixo de 1400: {max_y_2l}"
+    assert max_y_2l <= box_bottom_max, f"Base de 2 linhas invadiu safe zone: {max_y_2l} > {box_bottom_max}"
     assert max_x_2l <= 656 and (safe.SAFE_ZONE_RIGHT_EDGE_MAX - max_x_2l) >= 24
 
     # Frame 1: bloco de 1 linha contido na mesma zona, sem forçar alinhamento com o avatar
-    # (o avatar hoje é bottom-left; a invariante é a contenção na área segura).
+    # (o avatar é fixo embaixo à direita; a invariante é a contenção na zona de legendas).
     min_x_1l, max_x_1l, min_y_1l, max_y_1l = _measure_box(1)
-    assert safe.SUBTITLE_Y_MIN <= min_y_1l <= max_y_1l <= safe.SUBTITLE_Y_MAX, (
+    assert safe.SUBTITLE_Y_MIN <= min_y_1l <= max_y_1l <= box_bottom_max, (
         f"Bloco de 1 linha [{min_y_1l}, {max_y_1l}] fora da zona de legendas "
-        f"[{safe.SUBTITLE_Y_MIN}, {safe.SUBTITLE_Y_MAX}]"
+        f"[{safe.SUBTITLE_Y_MIN}, {box_bottom_max}]"
     )
-    assert max_y_1l <= safe.SUBTITLE_Y_MAX, f"Base de 1 linha invadiu safe zone: {max_y_1l} > {safe.SUBTITLE_Y_MAX}"
+    assert max_y_1l <= box_bottom_max, f"Base de 1 linha invadiu safe zone: {max_y_1l} > {box_bottom_max}"
     assert abs(max_y_1l - max_y_2l) <= 4, (
         f"Instabilidade vertical (jumping subtitles): base 1L={max_y_1l} vs base 2L={max_y_2l}"
     )

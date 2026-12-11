@@ -452,10 +452,16 @@ class InspectionRunner:
         target.parent.mkdir(parents=True, exist_ok=True)
 
         vf_filters: list[str] = [
-            "drawbox=x=80:y=260:w=920:h=720:color=#334155@0.55:t=fill",
+            # Caixa de fundo larga (x=80..1080): cobre a faixa superior para que
+            # o enquadramento dinâmico caia em fundo uniforme — a inspeção de
+            # transparência compara o quadro composto com o original e o zoom
+            # do enquadramento desloca os pixels. Os cantos do avatar embaixo
+            # à direita (x 678-940, y 1361-1623) caem no fundo base sólido
+            # (#1e293b), também uniforme — fora da caixa e dos elementos dinâmicos.
+            "drawbox=x=80:y=260:w=1000:h=720:color=#334155@0.55:t=fill",
             # Elementos dinâmicos determinísticos comprovando vídeo-base ativo em 24fps
-            # Caixa azul em y=600..740: fora da bounding box do avatar bottom-left
-            # (Y 920..1180) para não contaminar a inspeção de transparência dos cantos.
+            # Caixa azul em y=600..740: fora da bounding box do avatar
+            # (X 678..940, Y 1361..1623) para não contaminar a inspeção de transparência dos cantos.
             f"drawbox=x='140+580*(0.5+0.5*sin(2*PI*t/2.5))':y=600:w=140:h=140:color=#38bdf8:t=fill",
             f"drawbox=x=140:y=740:w='800*(t/{duration})':h=24:color=#10b981:t=fill",
         ]
@@ -499,7 +505,7 @@ class InspectionRunner:
         duration: float,
         work_dir: Path | str | None = None,
     ) -> dict[str, Any]:
-        """Executa Cenário Normal dentro de staging: vídeo base + avatar #FACC15 + legendas ASS."""
+        """Executa Cenário Normal dentro de staging: vídeo base + avatar #FFD400 + legendas ASS."""
         stg_dir = Path(staging_dir).resolve()
         stg_dir.mkdir(parents=True, exist_ok=True)
         storage_root = Path(work_dir).resolve() if work_dir else stg_dir / "_workspace_normal"
@@ -567,10 +573,16 @@ class InspectionRunner:
             timestamp_sec=0.5,
         )
 
+        # Padrão v8 da abelha: estilo Default com BorderStyle=3, Outline=16,
+        # Alignment=1 (inferior esquerdo), margens (40, 440, 350) e caixa
+        # preta sólida #000000 (PURE_BLACK).
         ass_checks = {
             "exists": ass_file.exists(),
-            "border_style_3": ",3,16,0,2,80,80,640,1" in ass_content,
-            "deep_black_box": hex_to_ass_color(ZuntoPalette.DEEP_BLACK) in ass_content,
+            "border_style_3": (
+                f",3,16,0,1,{SafeZones9x16.SUBTITLE_MARGIN_LEFT},"
+                f"{SafeZones9x16.SUBTITLE_MARGIN_RIGHT},{SafeZones9x16.SUBTITLE_MARGIN_V},1"
+            ) in ass_content,
+            "solid_black_box": hex_to_ass_color(ZuntoPalette.PURE_BLACK) in ass_content,
             "single_ass_file": True,
         }
 
@@ -579,7 +591,7 @@ class InspectionRunner:
 
         return {
             "scenario": "normal",
-            "title": "Cenário 1 — Fluxo Completo (Vídeo Base + Avatar Circular #FACC15 + Legendas ASS)",
+            "title": "Cenário 1 — Fluxo Completo (Vídeo Base + Avatar Circular #FFD400 + Legendas ASS)",
             "video_path": str(video_path),
             "file_size_bytes": video_path.stat().st_size,
             "final_asset_id": final_asset.id,
@@ -812,8 +824,8 @@ class InspectionRunner:
             "",
             "## 1. Configuração dos Cenários Controlados",
             "",
-            "- **Cenário 1 (Normal):** Vídeo sintético 1080x1920 24fps `#1e293b`, avatar circular `#FACC15` (rgba/png), legendas ASS.",
-            "- **Cenário 2 (Fallback):** Áudio puro sem vídeo, lavfi `#0f172a` inline em passagem única, avatar circular `#FACC15`, legendas ASS.",
+            "- **Cenário 1 (Normal):** Vídeo sintético 1080x1920 24fps `#1e293b`, avatar circular `#FFD400` (rgba/png), legendas ASS.",
+            "- **Cenário 2 (Fallback):** Áudio puro sem vídeo, lavfi `#0f172a` inline em passagem única, avatar circular `#FFD400`, legendas ASS.",
             "",
             "---",
             "",
@@ -1226,7 +1238,7 @@ class InspectionRunner:
             "",
             "---",
             "",
-            "## 5. Auditoria de Pixels na Composição Final (Transparência & Contorno `#FACC15`)",
+            "## 5. Auditoria de Pixels na Composição Final (Transparência & Contorno `#FFD400`)",
             "",
         ])
 
@@ -1238,7 +1250,7 @@ class InspectionRunner:
             lines.append(f"- **Bounding Box do Avatar:** `X={det['bounding_box']['x0']}..{det['bounding_box']['x1']}, Y={det['bounding_box']['y0']}..{det['bounding_box']['y1']}`")
             lines.append(f"- **Cor de Fundo Esperada (RGB):** `{det['expected_bg_rgb']}` (Tolerância: `±{det['tolerance']}`)")
             lines.append(f"- **Malha Distribuída Externa ao Círculo:** `{det['distributed_points_checked']} pontos verificados`, `{det['distributed_points_failed']} falhas`")
-            lines.append(f"- **Raios do Contorno Amarelo ZUNTO! (`#FACC15`) Confirmados:** `{det['yellow_border_rays_confirmed']}`")
+            lines.append(f"- **Raios do Contorno Amarelo ZUNTO! (`#FFD400`) Confirmados:** `{det['yellow_border_rays_confirmed']}`")
             lines.append("")
 
         lines.extend([
@@ -1248,9 +1260,9 @@ class InspectionRunner:
             "",
             "Status atual: **`[PENDENTE DE INSPEÇÃO HUMANA]`**",
             "",
-            "- [ ] **Pilar 1 — Ausência de moldura/caixa branca no avatar:** O avatar circular em `X=726..1026, Y=1300..1600` está livre de qualquer retângulo ou borda branca opaca `[PENDENTE DE INSPEÇÃO HUMANA]`.",
-            "- [ ] **Pilar 2 — Canal alfa preservado e contorno Amarelo de Impacto (`#FACC15`):** A região externa ao círculo exibe o vídeo/fundo perfeitamente visível, com anel circular `#FACC15` nítido e onda sonora confinada ao interior do círculo `[PENDENTE DE INSPEÇÃO HUMANA]`.",
-            "- [ ] **Pilar 3 — Camada única de legendas ASS em Safe Zone (`MarginV=640`):** A legenda ZUNTO! com caixa opaca `#0A0A0A` (`BorderStyle=3`, `Outline=16`) está legível, sem duplicação de legendas e cobrindo adequadamente a área de texto `[PENDENTE DE INSPEÇÃO HUMANA]`.",
+            "- [ ] **Pilar 1 — Ausência de moldura/caixa branca no avatar:** O avatar circular em `X=678..940, Y=1361..1623` está livre de qualquer retângulo ou borda branca opaca `[PENDENTE DE INSPEÇÃO HUMANA]`.",
+            "- [ ] **Pilar 2 — Canal alfa preservado e contorno Amarelo de Impacto (`#FFD400`):** A região externa ao círculo exibe o vídeo/fundo perfeitamente visível, com anel circular `#FFD400` nítido e onda sonora confinada ao interior do círculo `[PENDENTE DE INSPEÇÃO HUMANA]`.",
+            "- [ ] **Pilar 3 — Camada única de legendas ASS em Safe Zone (`MarginV=350`, base y=1570, 2 linhas a 44px):** A legenda ZUNTO! com caixa opaca `#000000` (`BorderStyle=3`, `Outline=16`) está legível, sem duplicação de legendas e cobrindo adequadamente a área de texto `[PENDENTE DE INSPEÇÃO HUMANA]`.",
             "- [ ] **Pilar 4 — Sincronia audiovisual e fluidez:** Áudio neural inteligível (sem zunido/microfonia) e vídeo iniciam e terminam em sincronia, sem cortes abruptos ou descompasso `[PENDENTE DE INSPEÇÃO HUMANA]`.",
             "",
             "---",

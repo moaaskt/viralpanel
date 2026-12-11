@@ -144,16 +144,16 @@ def test_studio_service_renders_vertical_9x16_reaction_video(tmp_path):
         assert captions_path.exists(), "captions.ass deve ser gerado em service.produce"
         ass_content = captions_path.read_text(encoding="utf-8")
 
-        # 1. Validar BorderStyle=3, MarginL=80, MarginR=440, MarginV=550 e cor de fundo &H000A0A0A&
+        # 1. Validar BorderStyle=3, MarginL=40, MarginR=440, MarginV=350 e cor de fundo &H00000000&
         assert "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding" in ass_content
         assert (
-            f",3,16,0,2,{SafeZones9x16.SUBTITLE_MARGIN_LEFT},"
+            f",3,16,0,1,{SafeZones9x16.SUBTITLE_MARGIN_LEFT},"
             f"{SafeZones9x16.SUBTITLE_MARGIN_RIGHT},{SafeZones9x16.SUBTITLE_MARGIN_V},1"
         ) in ass_content, (
-            f"Estilo Default deve conter BorderStyle=3, Outline=16, Alignment=2, MarginL={SafeZones9x16.SUBTITLE_MARGIN_LEFT}, MarginR={SafeZones9x16.SUBTITLE_MARGIN_RIGHT} e MarginV={SafeZones9x16.SUBTITLE_MARGIN_V}"
+            f"Estilo Default deve conter BorderStyle=3, Outline=16, Alignment=1, MarginL={SafeZones9x16.SUBTITLE_MARGIN_LEFT}, MarginR={SafeZones9x16.SUBTITLE_MARGIN_RIGHT} e MarginV={SafeZones9x16.SUBTITLE_MARGIN_V}"
         )
-        deep_black_ass = hex_to_ass_color(ZuntoPalette.DEEP_BLACK)  # &H000A0A0A&
-        assert deep_black_ass in ass_content, f"Cor da caixa opaca {deep_black_ass} deve estar no cabeçalho ASS"
+        box_black_ass = hex_to_ass_color(ZuntoPalette.PURE_BLACK, alpha_hex="00")  # &H00000000&
+        assert box_black_ass in ass_content, f"Cor da caixa preta sólida {box_black_ass} deve estar no cabeçalho ASS"
         assert "Dialogue: 0," in ass_content, "Eventos de diálogo devem estar presentes no arquivo ASS"
 
 
@@ -307,14 +307,14 @@ def test_empirical_reference_frame_ass_rendering(tmp_path):
 
     Metadados & Governança (D-01, SUB-01, Phase 13 Delegation):
     ----------------------------------------------------------
-    - Demonstra que a posição efetiva da caixa opaca (#0A0A0A) depende de:
-      * Alignment = 2 (alinhamento inferior central no padrão ASS)
+    - Demonstra que a posição efetiva da caixa preta sólida (#000000) depende de:
+      * Alignment = 1 (alinhamento inferior esquerdo no padrão ASS)
       * PlayResY = 1920 (espaço de coordenadas vertical)
-      * FontSize = 64px
+      * FontSize = 44px
       * Outline / box_padding = 16px (em BorderStyle=3 funciona como padding da caixa)
-      * MarginV = 550px (distância nominal a partir da base inferior)
-    - Inspeciona empiricamente a presença de pixels da caixa opaca (#0A0A0A) na região segura
-      (Y ≈ 1200px a 1390px) sobre fundo contrastante magenta.
+      * MarginV = 350px (distância nominal a partir da base inferior)
+    - Inspeciona empiricamente a presença de pixels da caixa preta sólida na região
+      (Y ≈ 1466px a 1570px) sobre fundo contrastante magenta.
     - Delegação Formal: A comprovação visual definitiva perante as interfaces dinâmicas dos apps móveis
       (TikTok, Instagram Reels e YouTube Shorts) e variações de hard-subs de vídeos de terceiros
       fica formalmente delegada à inspeção audiovisual da Phase 13.
@@ -334,7 +334,6 @@ def test_empirical_reference_frame_ass_rendering(tmp_path):
         total_duration=3.0,
         output_path=ass_path,
         margin_v=SafeZones9x16.SUBTITLE_MARGIN_V,
-        font_size=64,
         box_padding=16,
         resolved_font=resolved_font,
     )
@@ -376,16 +375,17 @@ def test_empirical_reference_frame_ass_rendering(tmp_path):
     bot_r, bot_g, bot_b = get_pixel_rgb(540, 1700)
     assert bot_r > 200 and bot_g < 30 and bot_b > 200, "Base inferior deve permanecer fundo magenta"
 
-    # 2. Inspecionar empiricamente a presença da caixa opaca ZUNTO! (#0A0A0A) na zona de legendas (Y 1200..1390, X 80..656)
+    # 2. Inspecionar empiricamente a presença da caixa preta sólida (#000000) na zona de legendas (Y 1466..1570, X 40..656)
+    # Caixa preta sólida sobre magenta ~= (0, 0, 0)
     dark_box_pixels = 0
     for y in range(SafeZones9x16.SUBTITLE_Y_MIN, SafeZones9x16.SUBTITLE_Y_MAX + 1):
-        for x in range(SafeZones9x16.SUBTITLE_MARGIN_LEFT, 657):
+        for x in range(SafeZones9x16.SUBTITLE_MARGIN_LEFT, 917):
             r, g, b = get_pixel_rgb(x, y)
-            if r <= 25 and g <= 25 and b <= 25:
+            if r <= 40 and g <= 40 and b <= 40:
                 dark_box_pixels += 1
 
     assert dark_box_pixels > 1000, (
-        f"A caixa opaca ZUNTO! (#0A0A0A) deve estar presente na faixa SafeZone Y {SafeZones9x16.SUBTITLE_Y_MIN}-{SafeZones9x16.SUBTITLE_Y_MAX}. Encontrados {dark_box_pixels} pixels."
+        f"A caixa preta sólida (#000000) deve estar presente na faixa SafeZone Y {SafeZones9x16.SUBTITLE_Y_MIN}-{SafeZones9x16.SUBTITLE_Y_MAX}. Encontrados {dark_box_pixels} pixels."
     )
 
 
@@ -470,13 +470,13 @@ def test_avatar_reaction_overlay_pixel_transparency_and_no_white_box(tmp_path):
         idx = (y * 1080 + x) * 3
         return raw_bytes[idx], raw_bytes[idx + 1], raw_bytes[idx + 2]
 
-    # Amostragem no quadrante calibrado do avatar (X in [48, 308], Y in [920, 1180], size=260):
-    box_x0 = SafeZones9x16.AVATAR_MARGIN_LEFT  # 48
-    box_y0 = SafeZones9x16.AVATAR_MARGIN_TOP  # 920
-    box_x1 = box_x0 + SafeZones9x16.AVATAR_SIZE  # 308
-    box_y1 = box_y0 + SafeZones9x16.AVATAR_SIZE  # 1180
-    cx = box_x0 + SafeZones9x16.AVATAR_SIZE // 2  # 178
-    cy = box_y0 + SafeZones9x16.AVATAR_SIZE // 2  # 1050
+    # Amostragem no quadrante calibrado do avatar (X in [678, 940], Y in [1361, 1623], size=262):
+    box_x0 = SafeZones9x16.AVATAR_MARGIN_LEFT  # 678
+    box_y0 = SafeZones9x16.AVATAR_MARGIN_TOP  # 1361
+    box_x1 = box_x0 + SafeZones9x16.AVATAR_SIZE  # 940
+    box_y1 = box_y0 + SafeZones9x16.AVATAR_SIZE  # 1623
+    cx = box_x0 + SafeZones9x16.AVATAR_SIZE // 2  # 809
+    cy = box_y0 + SafeZones9x16.AVATAR_SIZE // 2  # 1492
 
     # a) Canto superior esquerdo do bounding box do avatar: DEVE ser magenta puro
     r, g, b = get_pixel_rgb(box_x0 + 10, box_y0 + 10)
@@ -499,7 +499,7 @@ def test_avatar_reaction_overlay_pixel_transparency_and_no_white_box(tmp_path):
         f"Ponto ({box_x0}, {box_y0}) deve ser fundo magenta devido à transparência dos cantos. Obtido: RGB({r}, {g}, {b})"
     )
 
-    # d) Continuidade do anel circular ZUNTO! (#FACC15): amostragem em 4 pontos cardeais
+    # d) Continuidade do anel circular (#FFD400): amostragem em 4 pontos cardeais
     border_samples = [
         (cx, box_y0 + 2, "topo"),
         (cx, box_y1 - 3, "base"),
@@ -509,7 +509,7 @@ def test_avatar_reaction_overlay_pixel_transparency_and_no_white_box(tmp_path):
     for x, y, desc in border_samples:
         br, bg, bb = get_pixel_rgb(x, y)
         assert br > 210 and bg > 170 and bb < 70, (
-            f"Anel amarelo ZUNTO! (#FACC15) no {desc} ({x}, {y}) deve ter amarelo contínuo. Obtido: RGB({br}, {bg}, {bb})"
+            f"Anel amarelo (#FFD400) no {desc} ({x}, {y}) deve ter amarelo contínuo. Obtido: RGB({br}, {bg}, {bb})"
         )
 
     # e) Centro do avatar: NÃO deve ser magenta puro (exibe a figura do avatar)
@@ -658,7 +658,7 @@ def test_reaction_renderer_output_specs_and_encoding_flags(tmp_path, monkeypatch
 
 
 def test_karaoke_subtitles_rendered_pixel_inspection(tmp_path: Path):
-    """Renderiza clipe com FFmpeg libass e comprova deslocamento de amarelo, pausa em branco e caixa opaca contínua."""
+    """Renderiza clipe com FFmpeg libass e comprova deslocamento de amarelo (palavra ativa), pausa em branco (base) e caixa preta sólida contínua."""
     if shutil.which("ffmpeg") is None:
         pytest.skip("FFmpeg não disponível para inspeção visual de legendas")
 
@@ -723,20 +723,23 @@ def test_karaoke_subtitles_rendered_pixel_inspection(tmp_path: Path):
         raw_bytes = raw_path.read_bytes()
         assert len(raw_bytes) == 1080 * 1920 * 3
 
+        white_xs: list[int] = []
         yellow_xs: list[int] = []
-        white_count = 0
+        yellow_count = 0
         dark_box_count = 0
-        # Região Safe Zone calibrada das legendas (Y ~ 1200..1390, X ~ 80..656)
+        # Região Safe Zone calibrada das legendas (Y ~ 1466..1570, X ~ 40..656)
         for y in range(SafeZones9x16.SUBTITLE_Y_MIN, SafeZones9x16.SUBTITLE_Y_MAX + 1):
             for x in range(SafeZones9x16.SUBTITLE_MARGIN_LEFT, 657):
                 idx = (y * 1080 + x) * 3
                 r, g, b = raw_bytes[idx], raw_bytes[idx + 1], raw_bytes[idx + 2]
-                if r <= 25 and g <= 25 and b <= 25:
+                # Caixa preta sólida sobre magenta ~= (0, 0, 0); H.264 desloca alguns pontos
+                if r <= 40 and g <= 40 and b <= 40:
                     dark_box_count += 1
                 elif r > 180 and g > 140 and b < 90 and (r - b) > 100:
+                    yellow_count += 1
                     yellow_xs.append(x)
                 elif r > 190 and g > 190 and b > 190:
-                    white_count += 1
+                    white_xs.append(x)
 
         # Agrupa coordenadas X de pixels amarelos separadas por mais de 35px para checar exclusividade de 1 palavra
         clusters = 0
@@ -748,10 +751,12 @@ def test_karaoke_subtitles_rendered_pixel_inspection(tmp_path: Path):
                     clusters += 1
 
         return {
-            "yellow_count": len(yellow_xs),
+            "white_count": len(white_xs),
+            "white_cx": (sum(white_xs) / len(white_xs)) if white_xs else None,
+            "white_clusters": 0,
+            "yellow_count": yellow_count,
             "yellow_cx": (sum(yellow_xs) / len(yellow_xs)) if yellow_xs else None,
             "yellow_clusters": clusters,
-            "white_count": white_count,
             "dark_box_count": dark_box_count,
         }
 
@@ -762,7 +767,7 @@ def test_karaoke_subtitles_rendered_pixel_inspection(tmp_path: Path):
 
     for label, stats in [("t=0.3s", f_word1), ("t=0.8s", f_word2), ("t=1.2s(pausa)", f_pause), ("t=1.6s", f_word3)]:
         assert stats["dark_box_count"] > 1000, f"Caixa preta ausente/instável em {label}: {stats}"
-        assert stats["white_count"] > 100, f"Texto branco ausente em {label}: {stats}"
+        assert stats["white_count"] > 100, f"Texto base branco ausente em {label}: {stats}"
 
     for label, stats in [("Você", f_word1), ("não", f_word2), ("sabia.", f_word3)]:
         assert stats["yellow_count"] > 40, f"Palavra ativa '{label}' sem destaque amarelo: {stats}"
@@ -992,7 +997,7 @@ def test_build_reaction_filter_complex_lavfi(tmp_path):
     assert "split=2" not in fc
     assert "boxblur=" not in fc
     assert "[0:v]setsar=1[bg]" in fc
-    assert "[bg][pip]overlay=48:920" in fc
+    assert "[bg][pip]overlay=678:1361" in fc
     assert ":fontsdir='" in fc
 
 
@@ -1135,7 +1140,7 @@ def test_build_reaction_filter_complex_applies_framing_cycle(tmp_path):
         assert "crop=w='trunc(iw*0.9/2)*2'" in fc, f"crop de enquadramento ausente p/ {source_w}x{source_h}"
         assert "mod(floor(t/3.5),3)" in fc, f"ciclo de pan ausente p/ {source_w}x{source_h}"
         assert "[framed]" in fc
-        assert "[framed][pip]overlay=48:920" in fc
+        assert "[framed][pip]overlay=678:1361" in fc
         assert "[stage][pip]" not in fc and "[bg][pip]" not in fc
 
 
@@ -1199,8 +1204,8 @@ def test_reaction_framing_changes_between_pan_positions(tmp_path):
         return raw_path.read_bytes()
 
     def band_diff(raw_a: bytes, raw_b: bytes) -> float:
-        # Faixa do foreground (y 520..580, x 40..160): acima do PIP (y 920..1180),
-        # acima das legendas (y>=1200) — só o palco muda com o pan.
+        # Faixa do foreground (y 520..580, x 40..160): acima do PIP (y 1361..1623),
+        # acima das legendas (y>=1466) — só o palco muda com o pan.
         total = 0
         count = 0
         for y in range(520, 581, 4):
@@ -1475,7 +1480,9 @@ def test_studio_service_produce_without_fallback_keeps_reaction_placeholder(tmp_
 
 
 def test_studio_service_produce_passes_hook_and_cta_to_render_request(tmp_path):
-    """Regra Coragem: produce repassa gancho (script.hook) e CTA (metadata cta) ao render."""
+    """Padrão v8 da abelha: produce NÃO repassa gancho (script.hook) nem CTA
+    (metadata cta) ao render — sem overlay de gancho/CTA no topo; gancho e CTA
+    vivem na legenda. O overlay continua disponível via render explícito."""
     eng = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
     Base.metadata.create_all(eng)
     factory = sessionmaker(bind=eng, expire_on_commit=False)
@@ -1514,8 +1521,8 @@ def test_studio_service_produce_passes_hook_and_cta_to_render_request(tmp_path):
 
         assert len(received_requests) == 1
         req = received_requests[0]
-        assert req.hook_text == "Você sabia que abelhas reconhecem rostos?"
-        assert req.cta_text == "E você, reconheceria a mesma abelha?"
+        assert req.hook_text is None
+        assert req.cta_text is None
 
 
 def test_render_request_with_hook_and_cta_renders_successfully(tmp_path):

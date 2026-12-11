@@ -19,9 +19,20 @@ from viralpanel.branding import (
 
 logger = logging.getLogger(__name__)
 
+# Alpha ASS da caixa de legenda (padrão v8 da abelha): fundo preto #000000
+# SÓLIDO, sem transparência (0x00). No formato ASS, 00 = opaco e FF = transparente.
+_SUBTITLE_BOX_ALPHA_HEX: Final[str] = "00"
+
 # Fatores horizontais para cálculo determinístico de largura de linha ASS (hmtx + cmap + unitsPerEm)
 _ASS_HORIZONTAL_SCALE_FACTOR: Final[float] = 0.72
-_SUBTITLE_USABLE_WIDTH_SAFETY_FACTOR: Final[float] = 0.94
+# PADRÃO v8 DA ABELHA: a largura útil é a largura CHEIA da caixa (600px),
+# sem fator de segurança adicional. O medidor já superestima o libass real
+# em ~13% (medido no render: cartão 2 da abelha estimado em 579,5px, caixa
+# real 546px de largura) — essa superestimação É a margem. Com o fator 0,94
+# antigo o cartão 2 não cabia a 44px e caía para 42px, divergindo do vídeo
+# v8 aprovado (44px uniforme); com 1,0 a fronteira reproduz o aprovado:
+# cabe a 44px e não cabe a 46px (melhor divisão estimada em 605,8px > 600px).
+_SUBTITLE_USABLE_WIDTH_SAFETY_FACTOR: Final[float] = 1.0
 _EMERGENCY_MIN_FONT_SIZE: Final[int] = 42
 _NARROW_FALLBACK_CHARS: Final[frozenset[str]] = frozenset(" iIljtfr.,;:'\"!|()-")
 
@@ -182,20 +193,109 @@ class FontWidthMeasurer:
         return sum(0.30 * unit if ch in _NARROW_FALLBACK_CHARS else 0.60 * unit for ch in text)
 
 
-def _join_tokens_with_line_break(tokens: list[str], break_idx: int | None) -> str:
-    """Une tokens com espaço ou quebra explícita ASS (\\N) exatamente no índice informado."""
-    if break_idx is not None and 0 < break_idx < len(tokens):
-        return " ".join(tokens[:break_idx]) + "\\N" + " ".join(tokens[break_idx:])
-    return " ".join(tokens)
+def _join_tokens_with_line_break(
+    tokens: list[str], break_idx: int | tuple[int, ...] | None
+) -> str:
+    """Une tokens com espaço ou quebra explícita ASS (\\N) exatamente nos índices informados."""
+    if break_idx is None:
+        return " ".join(tokens)
+    breaks = (break_idx,) if isinstance(break_idx, int) else tuple(break_idx)
+    breaks = tuple(b for b in breaks if 0 < b < len(tokens))
+    if not breaks:
+        return " ".join(tokens)
+    parts: list[str] = []
+    prev = 0
+    for b in sorted(breaks):
+        parts.append(" ".join(tokens[prev:b]))
+        prev = b
+    parts.append(" ".join(tokens[prev:]))
+    return "\\N".join(parts)
 
 
-def find_balanced_two_line_split(
+# Padrão v8 da abelha: nunca quebrar número+unidade entre duas linhas
+# ("385 milhões", "seis metros", "25 horas", "oitenta por cento"). A regra
+# é aplicada em find_balanced_n_line_split: quebras proibidas são excluídas
+# das combinações candidatas; se nenhuma divisão respeitar a regra, o
+# fallback de fonte (fit_chunk_to_two_lines) assume.
+_NUMBER_WORDS_PT: Final[frozenset[str]] = frozenset({
+    "um", "uma", "dois", "duas", "três", "quatro", "cinco", "seis", "sete",
+    "oito", "nove", "dez", "onze", "doze", "treze", "quatorze", "catorze",
+    "quinze", "dezesseis", "dezessete", "dezoito", "dezenove", "vinte",
+    "trinta", "quarenta", "cinquenta", "sessenta", "setenta", "oitenta",
+    "noventa", "cem", "cento", "duzentos", "duzentas", "trezentos",
+    "trezentas", "quatrocentos", "quatrocentas", "quinhentos", "quinhentas",
+    "mil", "milhão", "milhões", "bilhão", "bilhões",
+})
+_UNIT_WORDS_PT: Final[frozenset[str]] = frozenset({
+    "ano", "anos", "mês", "meses", "dia", "dias", "hora", "horas",
+    "minuto", "minutos", "segundo", "segundos", "metro", "metros",
+    "centímetro", "centímetros", "quilômetro", "quilômetros", "km",
+    "milhão", "milhões", "mil", "bilhão", "bilhões", "tonelada", "toneladas",
+    "quilo", "quilos", "kg", "grama", "gramas", "litro", "litros",
+    "vez", "vezes", "por", "cento", "grau", "graus", "pessoa", "pessoas",
+})
+
+
+def _clean_unit_token(word: str) -> str:
+    """Normaliza token para comparação com número/unidade (minúsculas, sem pontuação)."""
+    return re.sub(r"[^\w]", "", word.lower())
+
+
+def _is_numeric_token(word: str) -> bool:
+    """True para numeral por extenso ('seis', 'oitenta') ou em dígitos ('385', '2.700', '1,5')."""
+    # Mantém '.' e ',' (separadores de milhar/decimal) — _clean_unit_token os
+    # removeria e '2.700' viraria '2700', quebrando o fullmatch.
+    cleaned = re.sub(r"[^\w.,]", "", word.lower()).strip(".,")
+    if not cleaned:
+        return False
+    if cleaned in _NUMBER_WORDS_PT:
+        return True
+    return bool(re.fullmatch(r"\d{1,3}([.,]\d{3})*([.,]\d+)?", cleaned))
+
+
+def _is_forbidden_break(words: list[str], break_idx: int) -> bool:
+    """True quando a quebra em ``break_idx`` separaria número+unidade.
+
+    ``break_idx`` é o índice do primeiro token da linha seguinte. Proíbe:
+    (a) numeral seguido de unidade ('385 milhões', 'seis metros');
+    (b) 'por cento' após numeral ('oitenta por cento');
+    (c) símbolo monetário seguido do valor ('R$ 2.700').
+    """
+    if break_idx <= 0 or break_idx >= len(words):
+        return False
+    prev_raw = words[break_idx - 1].strip().lower().rstrip(".,;:!?")
+    prev = _clean_unit_token(words[break_idx - 1])
+    nxt = _clean_unit_token(words[break_idx])
+    if prev_raw in {"r$", "us$", "€", "£"}:
+        return True
+    if _is_numeric_token(words[break_idx - 1]) and nxt in _UNIT_WORDS_PT:
+        return True
+    if (
+        prev == "por"
+        and nxt == "cento"
+        and break_idx >= 2
+        and _is_numeric_token(words[break_idx - 2])
+    ):
+        return True
+    return False
+
+
+def find_balanced_n_line_split(
     words: list[str],
     measurer: FontWidthMeasurer,
     font_size: float,
     usable_width_px: float,
-) -> tuple[int | None, list[str]] | None:
-    """Retorna a melhor distribuição em 1 ou 2 linhas dentro de ``usable_width_px`` ou None se exceder 2 linhas."""
+    max_lines: int = 2,
+) -> tuple[tuple[int, ...] | None, list[str]] | None:
+    """Retorna a melhor distribuição em 1..``max_lines`` linhas dentro de
+    ``usable_width_px`` ou None se exceder ``max_lines`` linhas.
+
+    Retorna (quebras, linhas): ``quebras`` é None quando cabe em 1 linha, ou
+    a tupla de índices de quebra (posição do primeiro token da linha seguinte).
+    Quebras entre número e unidade são proibidas (padrão v8 da abelha).
+    """
+    from itertools import combinations
+
     if not words:
         return None, []
     full_text = " ".join(words)
@@ -205,19 +305,39 @@ def find_balanced_two_line_split(
     if len(words) < 2:
         return None
 
-    best_split: tuple[int | None, list[str]] | None = None
-    best_cost: tuple[float, float] | None = None
-    for k in range(1, len(words)):
-        line1 = " ".join(words[:k])
-        line2 = " ".join(words[k:])
-        w1 = measurer.measure_text(line1, font_size)
-        w2 = measurer.measure_text(line2, font_size)
-        if w1 <= usable_width_px and w2 <= usable_width_px:
-            cost = (max(w1, w2), abs(w1 - w2))
-            if best_cost is None or cost < best_cost:
-                best_cost = cost
-                best_split = (k, [line1, line2])
-    return best_split
+    for nlines in range(2, max_lines + 1):
+        best_split: tuple[tuple[int, ...], list[str]] | None = None
+        best_cost: tuple[float, float] | None = None
+        for breaks in combinations(range(1, len(words)), nlines - 1):
+            if any(_is_forbidden_break(words, b) for b in breaks):
+                continue
+            idx = [0, *breaks, len(words)]
+            lines = [" ".join(words[idx[k]:idx[k + 1]]) for k in range(nlines)]
+            widths = [measurer.measure_text(ln, font_size) for ln in lines]
+            if max(widths) <= usable_width_px:
+                cost = (max(widths), max(widths) - min(widths))
+                if best_cost is None or cost < best_cost:
+                    best_cost = cost
+                    best_split = (tuple(breaks), lines)
+        if best_split is not None:
+            return best_split
+    return None
+
+
+def find_balanced_two_line_split(
+    words: list[str],
+    measurer: FontWidthMeasurer,
+    font_size: float,
+    usable_width_px: float,
+) -> tuple[int | None, list[str]] | None:
+    """Retorna a melhor distribuição em 1 ou 2 linhas dentro de ``usable_width_px`` ou None se exceder 2 linhas."""
+    res = find_balanced_n_line_split(words, measurer, font_size, usable_width_px, max_lines=2)
+    if res is None:
+        return None
+    breaks, lines = res
+    if breaks is None:
+        return None, lines
+    return breaks[0], lines
 
 
 def fit_chunk_to_two_lines(
@@ -225,30 +345,37 @@ def fit_chunk_to_two_lines(
     measurer: FontWidthMeasurer,
     base_font_size: int = ZuntoTypography.SUBTITLE_FONT_SIZE,
     min_font_size: int = ZuntoTypography.SUBTITLE_MIN_FONT_SIZE,
-    usable_width_px: float = 526.4,
-) -> tuple[int | None, int]:
-    """Garante enquadramento em no máximo 2 linhas: prioriza fonte padrão e usa redução controlada apenas em fallback."""
+    usable_width_px: float = 600.0,
+    max_lines: int = ZuntoTypography.SUBTITLE_MAX_LINES,
+) -> tuple[tuple[int, ...] | None, int]:
+    """Garante enquadramento em no máximo ``max_lines`` linhas (padrão v8 da
+    abelha: 2): prioriza fonte padrão e usa redução controlada apenas em fallback.
+
+    Retorna (quebras, fonte): ``quebras`` é None quando cabe em 1 linha, ou a
+    tupla de índices de quebra. O nome histórico é mantido por compatibilidade.
+    """
     if not words:
         return None, base_font_size
 
-    direct = find_balanced_two_line_split(words, measurer, base_font_size, usable_width_px)
+    direct = find_balanced_n_line_split(words, measurer, base_font_size, usable_width_px, max_lines=max_lines)
     if direct is not None:
         return direct[0], base_font_size
 
-    # Fallback moderado e controlado: reduz em passos de 2px até SUBTITLE_MIN_FONT_SIZE (48px)
+    # Fallback moderado e controlado: reduz em passos de 2px até SUBTITLE_MIN_FONT_SIZE (42px)
     for cand_fs in range(base_font_size - 2, min_font_size - 1, -2):
-        res = find_balanced_two_line_split(words, measurer, cand_fs, usable_width_px)
+        res = find_balanced_n_line_split(words, measurer, cand_fs, usable_width_px, max_lines=max_lines)
         if res is not None:
             return res[0], cand_fs
 
     # Fallback de emergência para palavra patológica extrema (> ~24 chars sem espaço): nunca corta/omite palavras
     for cand_fs in range(min_font_size - 2, _EMERGENCY_MIN_FONT_SIZE - 1, -2):
-        res = find_balanced_two_line_split(words, measurer, cand_fs, usable_width_px)
+        res = find_balanced_n_line_split(words, measurer, cand_fs, usable_width_px, max_lines=max_lines)
         if res is not None:
             logger.warning(
-                "Bloco extremo '%s' exigiu redução emergencial de fonte para %dpx para respeitar limite de 2 linhas.",
+                "Bloco extremo '%s' exigiu redução emergencial de fonte para %dpx para respeitar limite de %d linhas.",
                 " ".join(words),
                 cand_fs,
+                max_lines,
             )
             return res[0], cand_fs
 
@@ -263,10 +390,13 @@ def fit_chunk_to_two_lines(
         )
         return None, computed_fs
 
-    # Para múltiplos tokens ainda excedendo no piso emergencial, escolhe o melhor ponto de quebra de 2 linhas
+    # Para múltiplos tokens ainda excedendo no piso emergencial, escolhe o melhor ponto de quebra
+    # (preferindo não separar número+unidade, padrão v8 da abelha).
     best_k = 1
     best_max_w = float("inf")
     for k in range(1, len(words)):
+        if _is_forbidden_break(words, k):
+            continue
         w_pair = max(
             measurer.measure_text(" ".join(words[:k]), _EMERGENCY_MIN_FONT_SIZE),
             measurer.measure_text(" ".join(words[k:]), _EMERGENCY_MIN_FONT_SIZE),
@@ -274,13 +404,25 @@ def fit_chunk_to_two_lines(
         if w_pair < best_max_w:
             best_max_w = w_pair
             best_k = k
+    if best_max_w == float("inf"):
+        # Todas as quebras separam número+unidade: aceita a melhor quebra
+        # mesmo assim (nunca corta/omite palavras).
+        for k in range(1, len(words)):
+            w_pair = max(
+                measurer.measure_text(" ".join(words[:k]), _EMERGENCY_MIN_FONT_SIZE),
+                measurer.measure_text(" ".join(words[k:]), _EMERGENCY_MIN_FONT_SIZE),
+            )
+            if w_pair < best_max_w:
+                best_max_w = w_pair
+                best_k = k
     computed_fs = max(24, int(_EMERGENCY_MIN_FONT_SIZE * (usable_width_px / max(best_max_w, 1.0))))
     logger.warning(
-        "Bloco extremo '%s' ajustado para 2 linhas com fonte %dpx.",
+        "Bloco extremo '%s' ajustado para %d linhas com fonte %dpx.",
         full_text,
+        max_lines,
         computed_fs,
     )
-    return best_k, computed_fs
+    return (best_k,), computed_fs
 
 # Stopwords comuns em português para heurística de palavras de impacto
 _PORTUGUESE_STOPWORDS: Final[set[str]] = {
@@ -542,7 +684,7 @@ class SubtitleCue(BaseModel):
     text: str = Field(..., min_length=1, description="Texto visível do bloco")
     highlight_word: str | None = Field(
         default=None,
-        description="Palavra de impacto para destaque amarelo ZUNTO!",
+        description="Palavra de impacto para destaque branco ZUNTO! (base amarela)",
     )
     timing_mode: str = Field(
         default="proportional_character_estimate",
@@ -562,15 +704,15 @@ class SubtitleJobConfig:
     total_duration: float
     output_path: Path
     brand_style: str = "ZUNTO"
-    max_words_per_cue: int = 5
-    min_words_per_cue: int = 3
+    max_words_per_cue: int = 12
+    min_words_per_cue: int = 1
     play_res_x: int = SafeZones9x16.WIDTH
     play_res_y: int = SafeZones9x16.HEIGHT
     margin_l: int = SafeZones9x16.SUBTITLE_MARGIN_LEFT
     margin_r: int = SafeZones9x16.SUBTITLE_MARGIN_RIGHT
     margin_v: int = SafeZones9x16.SUBTITLE_MARGIN_V
     box_padding: int = 16  # Outline no BorderStyle=3
-    font_size: int = ZuntoTypography.SUBTITLE_FONT_SIZE  # 64
+    font_size: int = ZuntoTypography.SUBTITLE_FONT_SIZE  # 44
     font_name: str = ZuntoTypography.PRIMARY_FONT  # Montserrat
     fallback_font: str = ZuntoTypography.FALLBACK_FONT  # DejaVu Sans
     resolved_font: ResolvedFont | None = None
@@ -599,14 +741,17 @@ def build_ass_header(config: SubtitleJobConfig | None = None) -> str:
     )
     font_name = resolved.font_name
 
-    primary_color = hex_to_ass_color(ZuntoPalette.PURE_WHITE)       # &H00FFFFFF&
-    box_color = hex_to_ass_color(ZuntoPalette.DEEP_BLACK)           # &H000A0A0A&
-    secondary_color = hex_to_ass_color(ZuntoPalette.IMPACT_YELLOW)  # &H0015CCFA&
+    # PADRÃO v8 DA ABELHA (11/12): texto base BRANCO #FFFFFF,
+    # palavra de destaque em AMARELO #FFD400, caixa preta #000000 SÓLIDA
+    # (sem transparência), sem sombra e sem contorno extra, alinhada à esquerda.
+    primary_color = hex_to_ass_color(ZuntoPalette.PURE_WHITE)           # &H00FFFFFF&
+    box_color = hex_to_ass_color(ZuntoPalette.PURE_BLACK, alpha_hex=_SUBTITLE_BOX_ALPHA_HEX)  # &H00000000&
+    secondary_color = hex_to_ass_color(ZuntoPalette.MASTER_YELLOW)      # &H0000D4FF&
 
     style_line = (
         f"Style: Default,{font_name},{font_size},"
         f"{primary_color},{secondary_color},{box_color},{box_color},"
-        f"-1,0,0,0,100,100,0,0,3,{box_padding},0,2,{margin_l},{margin_r},{margin_v},1"
+        f"-1,0,0,0,100,100,0,0,3,{box_padding},0,1,{margin_l},{margin_r},{margin_v},1"
     )
 
     return f"""[Script Info]
@@ -659,13 +804,16 @@ def generate_word_karaoke_dialogue_events(
 ) -> list[str]:
     """Gera eventos Dialogue sequenciais por palavra ativa no estilo ZUNTO! Word Highlight.
 
+    PADRÃO v8 DA ABELHA (11/12): texto base BRANCO #FFFFFF e
+    apenas a palavra ativa em AMARELO #FFD400 (o inverso do layout anterior).
+
     Invariantes:
-    1. Exclusividade estrita: apenas a palavra ativa recebe o amarelo ZUNTO!, e as
-       demais permanecem/retornam ao branco puro (sem tags \\k/\\kf).
+    1. Exclusividade estrita: apenas a palavra ativa recebe o amarelo, e as
+       demais permanecem/retornam ao branco base (sem tags \\k/\\kf).
     2. Piso visual de 50ms sem sobreposição (end_i <= start_{i+1}) e sem propagar drift
        cumulativo; a sincronização acústica real prevalece se a janela < 50ms.
     3. Pausas intra-bloco curtas (<= 120ms) estendem a palavra ativa; pausas longas
-       (> 120ms) emitem evento neutro contíguo todo branco mantendo a caixa preta ativa.
+       (> 120ms) emitem evento neutro contíguo todo branco (cor base) mantendo a caixa preta ativa.
     4. Contiguidade inteira em centésimos: event[k].end_cs == event[k+1].start_cs.
     """
     if not cue_words:
@@ -769,12 +917,12 @@ def select_highlight_word(words: list[str]) -> str | None:
 
 
 def format_ass_dialogue_line(cue: SubtitleCue) -> str:
-    """Formata a linha Dialogue com escape blindado, tratamento seguro de \\N e destaque amarelo com fechamento explícito."""
+    """Formata a linha Dialogue com escape blindado, tratamento seguro de \\N e destaque amarelo sobre base branca com fechamento explícito."""
     sanitized = sanitize_ass_text(cue.text)
     start_str = _format_ass_timestamp(cue.start)
     end_str = _format_ass_timestamp(cue.end)
 
-    yellow_ass = hex_to_ass_color(ZuntoPalette.IMPACT_YELLOW)  # &H0015CCFA&
+    yellow_ass = hex_to_ass_color(ZuntoPalette.MASTER_YELLOW)  # &H0000D4FF&
     white_ass = hex_to_ass_color(ZuntoPalette.PURE_WHITE)      # &H00FFFFFF&
 
     # Trata \\N como separador de palavras antes de select_highlight_word para evitar aglutinação
@@ -803,34 +951,49 @@ def format_ass_dialogue_line(cue: SubtitleCue) -> str:
 
 def _segment_words_into_chunks(
     words: list[str],
-    min_words: int = 3,
-    max_words: int = 5,
+    min_words: int = 1,
+    max_words: int = 12,
     *,
     usable_width_px: float | None = None,
     font_size: int = ZuntoTypography.SUBTITLE_FONT_SIZE,
     measurer: FontWidthMeasurer | None = None,
 ) -> list[list[str]]:
-    """Segmenta palavras do roteiro em blocos rítmicos sensíveis à pontuação e ao limite de 2 linhas."""
+    """Segmenta palavras do roteiro em blocos por frase (padrão v8 da abelha:
+    um cartão por frase, até ``SUBTITLE_MAX_LINES`` linhas), sensível à pontuação.
+
+    Uma frase nunca é dividida por limite de palavras quando cabe em
+    ``SUBTITLE_MAX_LINES`` linhas; frases longas demais dividem-se em pausas
+    (, ; :) ou no teto de ``max_words`` palavras."""
     width_aware = usable_width_px is not None and measurer is not None
 
-    def _fits_two_lines(candidate_words: list[str]) -> bool:
+    def _fits_lines(candidate_words: list[str]) -> bool:
         if not width_aware or measurer is None or usable_width_px is None:
             return True
-        return find_balanced_two_line_split(candidate_words, measurer, font_size, usable_width_px) is not None
+        return find_balanced_n_line_split(
+            candidate_words, measurer, font_size, usable_width_px,
+            max_lines=ZuntoTypography.SUBTITLE_MAX_LINES,
+        ) is not None
 
     chunks: list[list[str]] = []
     current_chunk: list[str] = []
 
     for i, word in enumerate(words):
-        if current_chunk and not _fits_two_lines(current_chunk + [word]):
+        if current_chunk and not _fits_lines(current_chunk + [word]):
             chunks.append(current_chunk)
             current_chunk = [word]
         else:
             current_chunk.append(word)
 
         has_strong_punct = bool(re.search(r"[.!?]+$", word))
-        has_pause_punct = bool(re.search(r"[,;:]+$", word))
         words_left = len(words) - (i + 1)
+
+        # Fronteira dura de frase: palavra com . ! ? fecha o cartão na hora,
+        # mesmo que curto — nenhum cartão pode conter o fim de uma frase e o
+        # começo da seguinte (ex.: "açúcar Eles", "depois É surreal").
+        if has_strong_punct:
+            chunks.append(current_chunk)
+            current_chunk = []
+            continue
 
         if words_left == 0:
             break
@@ -838,30 +1001,28 @@ def _segment_words_into_chunks(
         next_word = words[i + 1]
         next_has_strong = bool(re.search(r"[.!?]+$", next_word))
 
+        # Padrão v8 da abelha: um cartão por frase. Vírgula NÃO divide o
+        # cartão — só o teto de max_words ou o limite de 2 linhas dividem
+        # uma frase longa demais.
         if len(current_chunk) >= max_words:
             if (
                 next_has_strong
                 and len(current_chunk) < max_words + 2
-                and _fits_two_lines(current_chunk + [next_word])
+                and _fits_lines(current_chunk + [next_word])
             ):
                 continue
-            chunks.append(current_chunk)
-            current_chunk = []
-        elif has_strong_punct and len(current_chunk) >= min_words:
-            chunks.append(current_chunk)
-            current_chunk = []
-        elif has_pause_punct and len(current_chunk) >= min_words and words_left >= min_words:
-            chunks.append(current_chunk)
-            current_chunk = []
-        elif has_strong_punct and len(current_chunk) >= 2 and words_left >= min_words:
             chunks.append(current_chunk)
             current_chunk = []
 
     if current_chunk:
         if len(current_chunk) < min_words and chunks:
+            # Nunca fundir o cartão final com o anterior se o anterior
+            # termina uma frase — a fusão cruzaria a fronteira de frase.
+            prev_ends_sentence = bool(re.search(r"[.!?]+$", chunks[-1][-1]))
             if (
-                len(chunks[-1]) + len(current_chunk) <= max_words + 2
-                and _fits_two_lines(chunks[-1] + current_chunk)
+                not prev_ends_sentence
+                and len(chunks[-1]) + len(current_chunk) <= max_words + 2
+                and _fits_lines(chunks[-1] + current_chunk)
             ):
                 chunks[-1].extend(current_chunk)
             else:
@@ -875,8 +1036,8 @@ def _segment_words_into_chunks(
 def split_script_into_cues(
     script_text: str,
     total_duration: float,
-    min_words: int = 3,
-    max_words: int = 5,
+    min_words: int = 1,
+    max_words: int = 12,
     word_timestamps: list[dict] | None = None,
     *,
     usable_width_px: float | None = None,
@@ -885,7 +1046,8 @@ def split_script_into_cues(
 ) -> list[SubtitleCue]:
     """Segmenta o roteiro em blocos sintáticos naturais e aloca duração proporcional.
 
-    - Respeita pausas fortes (. ! ?) e pausas moderadas (, ; :) mantendo 3 a 5 palavras por cue.
+    - Respeita pausas fortes (. ! ?) e pausas moderadas (, ; :) mantendo um cartão
+      por frase (até ``SUBTITLE_MAX_LINES`` linhas, padrão v8 da abelha).
     - Distribui o tempo proporcionalmente ao peso de caracteres e pausas (D-02).
     - Assegura contiguidade sequencial estrita sem sobreposições ou gaps.
     - Suporta word_timestamps opcionais quando disponíveis.
@@ -966,7 +1128,8 @@ def split_script_into_cues(
         weights.append(max(w, 1.0))
 
     total_weight = sum(weights)
-    min_cue_dur = 0.8
+    # Padrão v8 da abelha (regra mantida): tempo mínimo de 0,9s por cartão de legenda.
+    min_cue_dur = 0.9
 
     if total_duration >= len(chunks) * min_cue_dur:
         remaining_duration = total_duration - (len(chunks) * min_cue_dur)
@@ -1056,7 +1219,7 @@ def generate_subtitles(config: SubtitleJobConfig) -> Path:
             font_size=config.font_size,
             measurer=measurer,
         )
-        yellow_ass = hex_to_ass_color(ZuntoPalette.IMPACT_YELLOW)
+        yellow_ass = hex_to_ass_color(ZuntoPalette.MASTER_YELLOW)
         white_ass = hex_to_ass_color(ZuntoPalette.PURE_WHITE)
 
         word_offset = 0
@@ -1113,26 +1276,34 @@ def generate_subtitles(config: SubtitleJobConfig) -> Path:
     return config.output_path
 
 
-# Regra Coragem (2026-12-11): gancho em texto já no primeiro quadro e CTA como
-# pergunta por no máximo 3s na tela. Ambos usam o estilo "Overlay" (topo,
-# amarelo ZUNTO!, caixa preta) sobre o vídeo, sem tocar nas legendas
-# palavra-por-palavra do rodapé.
+# Overlay de gancho/CTA (opt-in explícito, NÃO usado pelo caminho padrão de
+# produção): gancho em texto já no primeiro quadro e CTA como pergunta por
+# no máximo 3s na tela. Ambos usam o estilo "Overlay" (topo, amarelo
+# #FFD400 sobre caixa preta sólida, sem sombra) sobre o vídeo, sem tocar
+# nas legendas palavra-por-palavra do rodapé.
+# PADRÃO v8 DA ABELHA (11/12): SEM caixa de gancho no topo — a legenda
+# embaixo carrega a pergunta desde o primeiro cartão e o CTA é o cartão
+# final da legenda. StudioService.produce NÃO passa hook/cta para o render;
+# add_overlay_events continua disponível apenas para uso explícito.
+# Geometria do overlay quando usado: gancho topo na caixa x=120-840,
+# y=292-462 (MarginV=292 a partir do topo, Alignment=8), fonte 64px,
+# máx 2 linhas, visível no primeiro quadro, com o texto da pergunta completa.
 OVERLAY_STYLE_NAME: str = "Overlay"
-OVERLAY_FONT_SIZE: int = ZuntoTypography.SUBTITLE_FONT_SIZE  # 64
-OVERLAY_MIN_FONT_SIZE: int = ZuntoTypography.SUBTITLE_MIN_FONT_SIZE  # 48
+OVERLAY_FONT_SIZE: int = 64
+OVERLAY_MIN_FONT_SIZE: int = ZuntoTypography.SUBTITLE_MIN_FONT_SIZE  # 42
 OVERLAY_ALIGNMENT: int = 8  # topo centralizado
-OVERLAY_MARGIN_L: int = 160
-OVERLAY_MARGIN_R: int = 160
-OVERLAY_MARGIN_V: int = 300  # 300px do topo, dentro da área segura (250–1400)
+OVERLAY_MARGIN_L: int = 120
+OVERLAY_MARGIN_R: int = 240
+OVERLAY_MARGIN_V: int = 292  # 292px do topo, dentro da área segura master (240–1248)
 OVERLAY_HOOK_SECONDS: float = 2.0
 OVERLAY_CTA_SECONDS: float = 3.0
 
 
 def _overlay_style_line(font_name: str) -> str:
-    """Linha Style do overlay (mesmo formato do Default, topo + amarelo)."""
-    yellow = hex_to_ass_color(ZuntoPalette.IMPACT_YELLOW)
+    """Linha Style do overlay (mesmo formato do Default, topo + amarelo #FFD400, caixa preta sólida)."""
+    yellow = hex_to_ass_color(ZuntoPalette.MASTER_YELLOW)
     white = hex_to_ass_color(ZuntoPalette.PURE_WHITE)
-    black = hex_to_ass_color(ZuntoPalette.DEEP_BLACK)
+    black = hex_to_ass_color(ZuntoPalette.PURE_BLACK, alpha_hex=_SUBTITLE_BOX_ALPHA_HEX)
     return (
         f"Style: {OVERLAY_STYLE_NAME},{font_name},{OVERLAY_FONT_SIZE},"
         f"{yellow},{white},{black},{black},"
@@ -1148,8 +1319,8 @@ def _fit_overlay_text(
     """Quebra o texto do overlay em no máximo 2 linhas dentro da área segura.
 
     Retorna (texto ASS com \\N, font_size_override ou None). A largura útil é
-    a caixa do overlay (1080 - 160 - 160) com o mesmo fator de segurança das
-    legendas, para a borda direita nunca passar de x=920.
+    a caixa do overlay (1080 - 120 - 240) com o mesmo fator de segurança das
+    legendas, para a borda direita nunca passar de x=840.
     """
     words = [w.strip() for w in text.replace("\n", " ").split() if w.strip()]
     if not words:
@@ -1161,6 +1332,7 @@ def _fit_overlay_text(
         base_font_size=OVERLAY_FONT_SIZE,
         min_font_size=OVERLAY_MIN_FONT_SIZE,
         usable_width_px=usable_width_px,
+        max_lines=2,  # gancho/CTA no topo: 2 linhas, como antes
     )
     fitted = _join_tokens_with_line_break(words, break_idx)
     override = eff_fs if eff_fs != OVERLAY_FONT_SIZE else None

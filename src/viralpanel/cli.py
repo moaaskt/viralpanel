@@ -54,7 +54,7 @@ def _cmd_validate_e2e(args: argparse.Namespace) -> int:
             f"       Avatar: {a_val.metrics.get('video_codec')}/{a_val.metrics.get('pix_fmt')} | "
             f"Pixels checked={p_val.details.get('distributed_points_checked')} "
             f"(failed={p_val.details.get('distributed_points_failed')}) | "
-            f"Border #FACC15={p_val.details.get('yellow_border_rays_confirmed')}"
+            f"Border #FFD400={p_val.details.get('yellow_border_rays_confirmed')}"
         )
         if not scenario_ok:
             for err in v_val.errors + a_val.errors + p_val.errors:

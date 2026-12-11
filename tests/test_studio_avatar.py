@@ -19,12 +19,12 @@ def test_avatar_config_defaults_and_immutability():
     """Valida DTO AvatarConfig tipado, imutável e com defaults calibrados em SafeZones9x16."""
     config = AvatarConfig()
     assert config.avatar_image_path is None
-    assert config.size == SafeZones9x16.AVATAR_SIZE == 260
+    assert config.size == SafeZones9x16.AVATAR_SIZE == 262
     assert config.crop_mode == "circle_alpha"
-    assert config.border_color == ZuntoPalette.IMPACT_YELLOW == "#FACC15"
+    assert config.border_color == ZuntoPalette.MASTER_YELLOW == "#FFD400"
     assert config.border_width == 6
-    assert config.overlay_x_expr == f"{SafeZones9x16.AVATAR_MARGIN_LEFT}" == "48"
-    assert config.overlay_y_expr == f"{SafeZones9x16.AVATAR_MARGIN_TOP}" == "920"
+    assert config.overlay_x_expr == f"{SafeZones9x16.AVATAR_MARGIN_LEFT}" == "678"
+    assert config.overlay_y_expr == f"{SafeZones9x16.AVATAR_MARGIN_TOP}" == "1361"
     assert config.enable_waveform is False
     assert config.waveform_color == "#FACC15@0.85"
 
@@ -165,19 +165,20 @@ def test_avatar_circular_alpha_and_yellow_border_pixels(tmp_path):
         rgba = get_rgba(*pt)
         assert rgba[3] == 0, f"Canto {pt} deveria ter alfa 0, obteve: {rgba}"
 
-    # 2. Pontos na borda anelar circular possuem Alpha > 200 e cor amarela ZUNTO! (#FACC15: R > 220, G > 180, B < 60)
+    # 2. Pontos na borda anelar circular possuem Alpha > 200 e cor amarela #FFD400 (R > 220, G > 180, B < 60)
     border_points = [(center, 2), (center, size - 3), (2, center), (size - 3, center)]
     for pt in border_points:
         r, g, b, a = get_rgba(*pt)
         assert a > 200, f"Borda {pt} deveria ter alfa > 200, obteve: {a}"
-        assert r > 220 and g > 180 and b < 60, f"Borda {pt} deveria ser amarela #FACC15, obteve R={r}, G={g}, B={b}"
+        assert r > 220 and g > 180 and b < 60, f"Borda {pt} deveria ser amarela #FFD400, obteve R={r}, G={g}, B={b}"
 
     # 3. Centro do avatar é opaco (alpha == 255)
     center_rgba = get_rgba(center, center)
     assert center_rgba[3] == 255, f"Centro deveria ter alfa 255, obteve: {center_rgba[3]}"
 
-    # 4. Cantos inferiores externos mantêm Alpha == 0
-    lower_outside = [(15, size - 40), (size - 15, size - 40)]
+    # 4. Cantos inferiores externos mantêm Alpha == 0 (pontos fora do círculo:
+    # distância ao centro > raio+1; para size=262, (15, size-15) está a ~164px do centro)
+    lower_outside = [(15, size - 15), (size - 15, size - 15)]
     for pt in lower_outside:
         rgba = get_rgba(*pt)
         assert rgba[3] == 0, f"Canto inferior externo {pt} deveria ter alfa 0, obteve: {rgba}"

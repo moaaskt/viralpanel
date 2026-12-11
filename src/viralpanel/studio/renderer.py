@@ -23,7 +23,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 # Tamanho do avatar no layout full_avatar: ocupa o centro da tela (y 340–1220),
-# acima da zona de legendas (y 1220–1380, SafeZones9x16).
+# acima da base da zona de legendas (y 1466–1570, SafeZones9x16) — a legenda
+# é desenhada por cima do vídeo composto, sobre a parte inferior do avatar.
 FULL_AVATAR_SIZE: int = 880
 
 # Regra Zunto (2026-12-11): trocar o enquadramento a cada 3–4 segundos.
@@ -92,8 +93,10 @@ class StudioRenderRequest:
     avatar_config: AvatarConfig | None = None
     composition: ReactionCompositionSpec = field(default_factory=ReactionCompositionSpec)
     layout: str = "reaction"
-    # Regra Coragem: gancho em texto no primeiro quadro e CTA como pergunta por
-    # no máximo 3s na tela (eventos ASS Overlay; None = sem overlay).
+    # PADRÃO v8 DA ABELHA (11/12): gancho/CTA em overlay no topo são opt-in
+    # explícito — o caminho padrão de produção NÃO os usa (a legenda embaixo
+    # carrega o gancho desde o primeiro cartão e o CTA é o cartão final).
+    # None = sem overlay.
     hook_text: str | None = None
     cta_text: str | None = None
 
@@ -387,9 +390,9 @@ class ReactionVideoRenderer:
         composition = request.composition
         resolved_font = resolve_typography_font()
 
-        # Regra Coragem: gancho em texto no primeiro quadro e CTA por no máximo
-        # 3s na tela — eventos ASS Overlay num arquivo temporário (removido
-        # após o render). Sem gancho nem CTA, usa o ASS original.
+        # Padrão v8 da abelha: overlay de gancho/CTA só quando explicitamente
+        # pedido no request (o caminho padrão de produção não passa hook/cta).
+        # Sem gancho nem CTA, usa o ASS original.
         tmp_ass_path: Path | None = None
         effective_ass_path = request.ass_subtitle_path
         if request.hook_text or request.cta_text:

@@ -263,9 +263,9 @@ def test_inspect_composed_avatar_transparency(tmp_path: Path):
         timestamp_sec=0.5,
     )
     assert res_ok.passed is True, f"Falha inesperada na inspeção de pixels: {res_ok.errors}"
-    # 64 pontos com a exclusão radius+12 (ringing de croma yuv420p); o limiar
-    # fica abaixo do medido para não acoplar o teste à geometria exata.
-    assert res_ok.details["distributed_points_checked"] >= 60
+    # 12 pontos com a exclusão radius+12 (ringing de croma yuv420p) no avatar 262px;
+    # o limiar fica abaixo do medido para não acoplar o teste à geometria exata.
+    assert res_ok.details["distributed_points_checked"] >= 10
     assert res_ok.details["distributed_points_failed"] == 0
 
     # 2. Caixa branca opaca inteira no lugar do avatar deve reprovar
@@ -301,7 +301,9 @@ def test_inspect_composed_avatar_transparency(tmp_path: Path):
     assert any("Canto" in e for e in res_white.errors)
 
     # 3. Defeito opaco parcial localizado ENTRE os cantos (onde os 4 cantos permanecem intactos)
-    # Região [box_x0+20..box_x0+44, box_y0+20..box_y0+44] está fora dos 4 cantos e fora do círculo (hypot >= radius+5)
+    # Região [box_x0+15..box_x0+39, box_y0+3..box_y0+27] cobre o ponto distribuído
+    # (box_x0+15, box_y0+3) sem tocar nenhum canto — no avatar 262px, só as tampas
+    # dos cantos ficam fora de radius+12, então o defeito tem que mirar um ponto da malha.
     partial_defect_video = tmp_path / "composed_partial_defect.mp4"
     subprocess.run(
         [
@@ -310,7 +312,7 @@ def test_inspect_composed_avatar_transparency(tmp_path: Path):
             "-i",
             str(composed_ok),
             "-vf",
-            f"drawbox=x={box_x0 + 20}:y={box_y0 + 20}:w=24:h=24:color=white:t=fill",
+            f"drawbox=x={box_x0 + 15}:y={box_y0 + 3}:w=24:h=24:color=white:t=fill",
             "-c:v",
             "libx264",
             "-pix_fmt",
