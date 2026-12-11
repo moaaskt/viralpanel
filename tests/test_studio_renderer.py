@@ -1472,3 +1472,84 @@ def test_studio_service_produce_without_fallback_keeps_reaction_placeholder(tmp_
 
     assert len(received_requests) == 1
     assert received_requests[0].layout == "reaction"
+
+
+def test_studio_service_produce_passes_hook_and_cta_to_render_request(tmp_path):
+    """Regra Coragem: produce repassa gancho (script.hook) e CTA (metadata cta) ao render."""
+    eng = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(eng)
+    factory = sessionmaker(bind=eng, expire_on_commit=False)
+
+    received_requests: list[StudioRenderRequest] = []
+
+    class SpyRenderer:
+        def render_from_request(self, request: StudioRenderRequest) -> tuple[Path, float]:
+            received_requests.append(request)
+            request.output_path.parent.mkdir(parents=True, exist_ok=True)
+            request.output_path.write_bytes(b"SPY_OUTPUT_VIDEO")
+            return request.output_path, 3.5
+
+    service = StudioService(
+        voice_synthesizer=MockVoiceSynthesizer(min_duration=2.0, max_duration=2.0),
+        avatar_animator=MockAvatarAnimator(width=240, height=240),
+        renderer=SpyRenderer(),  # type: ignore
+        storage=StorageManager(tmp_path),
+    )
+
+    with factory() as db:
+        src = SourceVideo(url="https://www.tiktok.com/@creator/video/102", author="creator", score=90.0)
+        db.add(src)
+        db.flush()
+        script = Script(
+            source_video_id=src.id,
+            hook="Você sabia que abelhas reconhecem rostos?",
+            script_text="Você sabia que abelhas reconhecem rostos? E você, reconheceria a mesma abelha?",
+            metadata_json={"cta": "E você, reconheceria a mesma abelha?"},
+            version=1,
+        )
+        db.add(script)
+        db.commit()
+
+        service.produce(db=db, run_id="run-spy-hook-cta", script=script)
+
+        assert len(received_requests) == 1
+        req = received_requests[0]
+        assert req.hook_text == "Você sabia que abelhas reconhecem rostos?"
+        assert req.cta_text == "E você, reconheceria a mesma abelha?"
+
+
+def test_render_request_with_hook_and_cta_renders_successfully(tmp_path):
+    """Regra Coragem: render real com gancho/CTA completa e não deixa ASS temporário para trás."""
+    eng = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(eng)
+    factory = sessionmaker(bind=eng, expire_on_commit=False)
+
+    service = StudioService(
+        voice_synthesizer=MockVoiceSynthesizer(min_duration=2.0, max_duration=3.0),
+        avatar_animator=MockAvatarAnimator(width=240, height=240),
+        storage=StorageManager(tmp_path),
+    )
+
+    with factory() as db:
+        src = SourceVideo(url="https://www.tiktok.com/@creator/video/103", author="creator", score=95.0)
+        db.add(src)
+        db.flush()
+        script = Script(
+            source_video_id=src.id,
+            hook="Você sabia que abelhas reconhecem rostos?",
+            script_text="Você sabia que abelhas reconhecem rostos? Cientistas provaram. E você, reconheceria a mesma abelha?",
+            metadata_json={"cta": "E você, reconheceria a mesma abelha?"},
+            version=1,
+        )
+        db.add(script)
+        db.commit()
+
+        final_asset = service.produce(db=db, run_id="run-hook-cta", script=script)
+        assert final_asset.asset_type == "final_video"
+        assert final_asset.duration_seconds and final_asset.duration_seconds >= 1.4
+        out_path = tmp_path / "runs" / "run-hook-cta" / "assets" / "final_reaction_9x16.mp4"
+        assert out_path.exists()
+        width, height = probe_video_dimensions(out_path)
+        assert (width, height) == (1080, 1920)
+        leftovers = list((tmp_path / "runs" / "run-hook-cta" / "assets").glob(".overlay-*.ass"))
+        assert leftovers == []

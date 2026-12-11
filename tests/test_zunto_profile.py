@@ -332,6 +332,7 @@ def test_fact_verifier_confirmed_marks_verified(profile, transcription, monkeypa
     assert claim.verification_status == "verified"
     assert claim.source_reference == "NASA"
     assert generated.profile_data["fact_verification"][0]["verdict"] == "confirmed"
+    assert generated.profile_data["fact_verification"][0]["source"] == "NASA"
     preview = profile.approval_preview(generated.profile_data)
     assert "VERIFICAÇÃO" in preview
     assert "confirmed" in preview

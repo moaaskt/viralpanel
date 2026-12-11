@@ -209,6 +209,8 @@ def main() -> int:
             output_path=out_path,
             voice_duration=voice_duration,
             composition=ReactionCompositionSpec(timeout_seconds=600),
+            hook_text=roteiro.get("hook"),
+            cta_text=roteiro.get("cta"),
         )
     )
 

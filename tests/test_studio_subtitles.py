@@ -14,6 +14,7 @@ from viralpanel.studio.subtitles import (
     SubtitleCue,
     SubtitleJobConfig,
     _load_ttf_horizontal_metrics,
+    add_overlay_events,
     align_words_with_timestamps,
     build_ass_header,
     build_cues_from_script,
@@ -910,3 +911,43 @@ def test_format_ass_dialogue_line_handles_newline_break_before_highlight_selecti
 
 
 
+
+
+def test_add_overlay_events_inserts_hook_and_cta():
+    """Regra Coragem: gancho no quadro zero (2s) e CTA nos últimos 3s, estilo Overlay no topo."""
+    base = build_ass_header()
+    hook = "Você sabia que uma abelha pode reconhecer o seu rosto?"
+    cta = "E você, reconheceria a mesma abelha se visse ela de novo?"
+    augmented = add_overlay_events(base, hook, cta, total_duration=24.0)
+
+    # Estilo Overlay inserido logo após o Default, topo centralizado, amarelo.
+    assert "Style: Overlay," in augmented
+    overlay_line = next(l for l in augmented.splitlines() if l.startswith("Style: Overlay,"))
+    assert ",8,160,160,300,1" in overlay_line  # Alignment 8, margens 160, MarginV 300
+    assert hex_to_ass_color(ZuntoPalette.IMPACT_YELLOW) in overlay_line
+
+    dialogues = [l for l in augmented.splitlines() if l.startswith("Dialogue:")]
+    assert len(dialogues) == 2
+    hook_line = next(l for l in dialogues if ",Overlay," in l and l.startswith("Dialogue: 0,0:00:00.00,0:00:02.00,"))
+    assert "Você sabia que uma abelha" in hook_line
+    assert "reconhecer o seu rosto?" in hook_line
+    cta_line = next(l for l in dialogues if ",Overlay," in l and l.startswith("Dialogue: 0,0:00:21.00,0:00:24.00,"))
+    assert "reconheceria a mesma" in cta_line
+    assert "abelha se visse ela de novo?" in cta_line
+    # No máximo 2 linhas por overlay (quebra com \N quando necessário).
+    for line in dialogues:
+        assert line.split(",", 9)[9].count("\\N") <= 1
+
+
+def test_add_overlay_events_without_hook_or_cta_returns_unchanged():
+    """Sem gancho nem CTA, o ASS volta intacto (nenhum estilo/evento extra)."""
+    base = build_ass_header()
+    assert add_overlay_events(base, None, None, total_duration=20.0) == base
+    assert add_overlay_events(base, "   ", "", total_duration=20.0) == base
+
+
+def test_add_overlay_events_cta_clamped_for_short_videos():
+    """CTA em vídeo curto começa em 0 (nunca antes do início)."""
+    base = build_ass_header()
+    augmented = add_overlay_events(base, None, "Você sabia?", total_duration=2.0)
+    assert "Dialogue: 0,0:00:00.00,0:00:02.00,Overlay," in augmented

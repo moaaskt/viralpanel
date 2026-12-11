@@ -1111,3 +1111,122 @@ def generate_subtitles(config: SubtitleJobConfig) -> Path:
 
     config.output_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return config.output_path
+
+
+# Regra Coragem (2026-12-11): gancho em texto já no primeiro quadro e CTA como
+# pergunta por no máximo 3s na tela. Ambos usam o estilo "Overlay" (topo,
+# amarelo ZUNTO!, caixa preta) sobre o vídeo, sem tocar nas legendas
+# palavra-por-palavra do rodapé.
+OVERLAY_STYLE_NAME: str = "Overlay"
+OVERLAY_FONT_SIZE: int = ZuntoTypography.SUBTITLE_FONT_SIZE  # 64
+OVERLAY_MIN_FONT_SIZE: int = ZuntoTypography.SUBTITLE_MIN_FONT_SIZE  # 48
+OVERLAY_ALIGNMENT: int = 8  # topo centralizado
+OVERLAY_MARGIN_L: int = 160
+OVERLAY_MARGIN_R: int = 160
+OVERLAY_MARGIN_V: int = 300  # 300px do topo, dentro da área segura (250–1400)
+OVERLAY_HOOK_SECONDS: float = 2.0
+OVERLAY_CTA_SECONDS: float = 3.0
+
+
+def _overlay_style_line(font_name: str) -> str:
+    """Linha Style do overlay (mesmo formato do Default, topo + amarelo)."""
+    yellow = hex_to_ass_color(ZuntoPalette.IMPACT_YELLOW)
+    white = hex_to_ass_color(ZuntoPalette.PURE_WHITE)
+    black = hex_to_ass_color(ZuntoPalette.DEEP_BLACK)
+    return (
+        f"Style: {OVERLAY_STYLE_NAME},{font_name},{OVERLAY_FONT_SIZE},"
+        f"{yellow},{white},{black},{black},"
+        f"-1,0,0,0,100,100,0,0,3,16,0,{OVERLAY_ALIGNMENT},"
+        f"{OVERLAY_MARGIN_L},{OVERLAY_MARGIN_R},{OVERLAY_MARGIN_V},1"
+    )
+
+
+def _fit_overlay_text(
+    text: str,
+    measurer: FontWidthMeasurer,
+) -> tuple[str, int | None]:
+    """Quebra o texto do overlay em no máximo 2 linhas dentro da área segura.
+
+    Retorna (texto ASS com \\N, font_size_override ou None). A largura útil é
+    a caixa do overlay (1080 - 160 - 160) com o mesmo fator de segurança das
+    legendas, para a borda direita nunca passar de x=920.
+    """
+    words = [w.strip() for w in text.replace("\n", " ").split() if w.strip()]
+    if not words:
+        return "", None
+    usable_width_px = (SafeZones9x16.WIDTH - OVERLAY_MARGIN_L - OVERLAY_MARGIN_R) * _SUBTITLE_USABLE_WIDTH_SAFETY_FACTOR
+    break_idx, eff_fs = fit_chunk_to_two_lines(
+        words,
+        measurer,
+        base_font_size=OVERLAY_FONT_SIZE,
+        min_font_size=OVERLAY_MIN_FONT_SIZE,
+        usable_width_px=usable_width_px,
+    )
+    fitted = _join_tokens_with_line_break(words, break_idx)
+    override = eff_fs if eff_fs != OVERLAY_FONT_SIZE else None
+    return fitted, override
+
+
+def add_overlay_events(
+    ass_text: str,
+    hook_text: str | None,
+    cta_text: str | None,
+    total_duration: float,
+    hook_seconds: float = OVERLAY_HOOK_SECONDS,
+    cta_seconds: float = OVERLAY_CTA_SECONDS,
+    resolved_font: ResolvedFont | None = None,
+) -> str:
+    """Devolve o ASS acrescido do estilo Overlay e dos eventos de gancho/CTA.
+
+    Gancho: do quadro zero por ``hook_seconds``. CTA: os últimos
+    ``cta_seconds`` do vídeo (no máximo 3s na tela). Sem gancho nem CTA,
+    devolve o texto intacto. O texto é sanitizado e quebrado em no máximo
+    2 linhas dentro da área segura.
+    """
+    hook = (hook_text or "").strip()
+    cta = (cta_text or "").strip()
+    if not hook and not cta:
+        return ass_text
+    total = max(float(total_duration), 0.0)
+
+    resolved = resolved_font or resolve_typography_font()
+    measurer = FontWidthMeasurer(font_path=resolved.font_path)
+    style_line = _overlay_style_line(resolved.font_name)
+
+    lines = ass_text.splitlines()
+    inserted_style = False
+    for idx, line in enumerate(lines):
+        if line.startswith("Style: Default,"):
+            lines.insert(idx + 1, style_line)
+            inserted_style = True
+            break
+    if not inserted_style:
+        for idx, line in enumerate(lines):
+            if line.startswith("Format: Name, Fontname,"):
+                lines.insert(idx + 1, style_line)
+                inserted_style = True
+                break
+    if not inserted_style:
+        return ass_text
+
+    events: list[str] = []
+    if hook:
+        fitted, override = _fit_overlay_text(hook, measurer)
+        text = sanitize_ass_text(fitted)
+        if override is not None:
+            text = f"{{\\fs{int(override)}}}{text}"
+        events.append(
+            f"Dialogue: 0,{_format_ass_timestamp(0.0)},{_format_ass_timestamp(hook_seconds)},"
+            f"{OVERLAY_STYLE_NAME},,0,0,0,,{text}"
+        )
+    if cta:
+        fitted, override = _fit_overlay_text(cta, measurer)
+        text = sanitize_ass_text(fitted)
+        if override is not None:
+            text = f"{{\\fs{int(override)}}}{text}"
+        cta_start = max(0.0, total - cta_seconds)
+        events.append(
+            f"Dialogue: 0,{_format_ass_timestamp(cta_start)},{_format_ass_timestamp(total)},"
+            f"{OVERLAY_STYLE_NAME},,0,0,0,,{text}"
+        )
+    return "\n".join(lines + events) + "\n"
