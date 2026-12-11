@@ -406,7 +406,7 @@ export function PipelinePage() {
           </DialogHeader>
 
           {selectedRun && (
-            <div className='space-y-4 py-2 text-xs'>
+            <div className='min-w-0 space-y-4 py-2 text-xs'>
               {/* Metric summary boxes */}
               <div className='grid grid-cols-3 gap-3'>
                 <div className='rounded-lg border border-border/70 bg-muted/30 p-2.5'>
@@ -441,7 +441,7 @@ export function PipelinePage() {
                       variant='ghost'
                       size='sm'
                       onClick={() => handleCopy(selectedRun.error_message)}
-                      className='h-6 text-[11px] gap-1 px-2 text-muted-foreground hover:text-foreground'
+                      className='h-6 min-w-[74px] justify-center text-[11px] gap-1 px-2 text-muted-foreground hover:text-foreground'
                     >
                       {copied ? (
                         <Check className='size-3 text-emerald-600' />
@@ -451,7 +451,7 @@ export function PipelinePage() {
                       {copied ? 'Copiado' : 'Copiar'}
                     </Button>
                   </div>
-                  <div className='rounded-lg border border-rose-300 dark:border-rose-900/60 bg-slate-950 dark:bg-black p-3.5 font-mono text-[11px] leading-relaxed text-rose-300 overflow-x-auto whitespace-pre-wrap max-h-64 selection:bg-rose-900 selection:text-white'>
+                  <div className='min-w-0 max-w-full rounded-lg border border-rose-300 dark:border-rose-900/60 bg-slate-950 dark:bg-black p-3.5 font-mono text-[11px] leading-relaxed text-rose-300 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] max-h-64 selection:bg-rose-900 selection:text-white'>
                     {selectedRun.error_message}
                   </div>
                 </div>
@@ -464,7 +464,7 @@ export function PipelinePage() {
                     <FileCode className='size-3.5 text-muted-foreground' />
                     Metadados da Execução
                   </span>
-                  <div className='rounded-lg border border-border bg-muted/30 p-3 font-mono text-[11px] leading-relaxed text-foreground overflow-x-auto whitespace-pre-wrap max-h-48'>
+                  <div className='min-w-0 max-w-full rounded-lg border border-border bg-muted/30 p-3 font-mono text-[11px] leading-relaxed text-foreground overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] max-h-48'>
                     {JSON.stringify(selectedRun.run_metadata, null, 2)}
                   </div>
                 </div>
