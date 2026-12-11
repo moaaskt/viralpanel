@@ -1,3 +1,4 @@
+import logging
 import shutil
 import subprocess
 from pathlib import Path
@@ -18,6 +19,8 @@ from viralpanel.studio.renderer import (
 from viralpanel.studio.subtitles import SubtitleJobConfig, generate_subtitles
 from viralpanel.studio.voice import BaseVoiceSynthesizer, load_and_validate_word_timestamps
 
+logger = logging.getLogger(__name__)
+
 
 class StudioService:
     """Orquestra Voz -> Avatar -> Legendas -> Renderização 9:16 e salva os Assets no banco."""
@@ -30,13 +33,29 @@ class StudioService:
         storage: StorageManager | None = None,
         avatar_config: AvatarConfig | None = None,
         composition: ReactionCompositionSpec | None = None,
+        layout: str = "reaction",
+        layout_fallback: str | None = None,
     ):
+        if layout not in ("reaction", "full_avatar"):
+            raise ValueError(f"Layout de renderização desconhecido: {layout!r}")
+        if layout_fallback is not None and layout_fallback not in ("reaction", "full_avatar"):
+            raise ValueError(f"Layout de fallback desconhecido: {layout_fallback!r}")
         self.voice_synthesizer = voice_synthesizer
         self.avatar_animator = avatar_animator
         self.renderer = renderer or ReactionVideoRenderer()
         self.storage = storage or StorageManager()
         self.avatar_config = avatar_config or getattr(avatar_animator, "config", None)
         self.composition = composition or ReactionCompositionSpec()
+        self.layout = layout
+        self.layout_fallback = layout_fallback
+
+    def _find_source_video(self, run_id: str) -> Path | None:
+        """Vídeo-fonte real do run, se existir com stream de vídeo; None caso contrário."""
+        source_dir = self.storage._safe(self.storage.get_run_dir(run_id).parent / "source")
+        video_path = source_dir / "source.mp4"
+        if video_path.exists() and has_video_stream(video_path):
+            return video_path
+        return None
 
     def _ensure_source_video(self, run_id: str, duration: float = 2.0) -> Path:
         source_dir = self.storage._safe(self.storage.get_run_dir(run_id).parent / "source")
@@ -127,8 +146,27 @@ class StudioService:
             )
             generate_subtitles(job_config)
 
-            # 4. Composição 9:16 Reaction via FFmpeg
-            source_video_path = self._ensure_source_video(run_id, duration=max(voice_duration, 2.0))
+            # 4. Composição 9:16 via FFmpeg (layout do perfil: reaction; full_avatar só sem cenas)
+            source_video_path = self._find_source_video(run_id)
+            effective_layout = self.layout
+            if (
+                effective_layout == "reaction"
+                and source_video_path is None
+                and self.layout_fallback
+            ):
+                logger.warning(
+                    "Sem vídeo-fonte real para o layout reaction; usando fallback %s",
+                    self.layout_fallback,
+                )
+                effective_layout = self.layout_fallback
+            if source_video_path is None and effective_layout == "reaction":
+                source_video_path = self._ensure_source_video(run_id, duration=max(voice_duration, 2.0))
+            if source_video_path is None:
+                # full_avatar não lê o vídeo-fonte; passa o caminho esperado mesmo assim.
+                source_video_path = (
+                    self.storage._safe(self.storage.get_run_dir(run_id).parent / "source")
+                    / "source.mp4"
+                )
             final_video_path = assets_dir / "final_reaction_9x16.mp4"
             render_request = StudioRenderRequest(
                 run_id=run_id,
@@ -140,6 +178,7 @@ class StudioService:
                 voice_duration=voice_duration,
                 avatar_config=self.avatar_config,
                 composition=self.composition,
+                layout=effective_layout,
             )
 
             if hasattr(self.renderer, "render_from_request"):

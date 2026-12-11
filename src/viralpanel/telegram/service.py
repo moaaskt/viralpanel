@@ -1,4 +1,5 @@
 import inspect
+import logging
 from pathlib import Path
 
 from sqlalchemy.orm import Session
@@ -14,8 +15,32 @@ from viralpanel.telegram.approval import (
 from viralpanel.telegram.client import BaseTelegramClient, MockTelegramClient, TelegramClient
 from viralpanel.telegram.notifier import TelegramNotifier
 
+logger = logging.getLogger(__name__)
+
 MAX_PROCESSED_CALLBACKS = 50
 CALLBACK_LOCK_TTL_SECONDS = 86400
+
+
+def _build_approval_preview(final_asset: Asset) -> str:
+    """Monta o preview com fatos + fontes a partir do metadata do perfil Zunto.
+
+    Retorna "" quando o roteiro não veio do perfil (comportamento antigo: só
+    vídeo + gancho + score) ou quando os dados estão incompletos.
+    """
+    script = getattr(final_asset, "script", None)
+    metadata = (script.metadata_json or {}) if script is not None else {}
+    profile_data = metadata.get("profile") if isinstance(metadata, dict) else None
+    if not isinstance(profile_data, dict):
+        return ""
+    try:
+        from viralpanel.profiles.zunto_profile import ChannelProfile
+
+        return ChannelProfile.approval_preview(profile_data)
+    except Exception:
+        logger.warning(
+            "Não foi possível montar o preview de aprovação do perfil", exc_info=True
+        )
+        return ""
 
 
 def _append_bounded(items: list, value, max_entries: int = MAX_PROCESSED_CALLBACKS) -> list:
@@ -112,6 +137,7 @@ class SupervisionService:
             video_path=Path(final_asset.file_path),
             hook=hook,
             score=score,
+            preview=_build_approval_preview(final_asset),
         )
         meta["approval_status"] = "awaiting_approval"
         run.run_metadata = meta

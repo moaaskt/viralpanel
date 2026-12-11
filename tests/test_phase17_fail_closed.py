@@ -24,7 +24,11 @@ from viralpanel.scripting.gemini import (
     MockGeminiScriptWriter,
 )
 from viralpanel.storage import StorageManager
-from viralpanel.studio.voice import FallbackVoiceSynthesizer, MockVoiceSynthesizer
+from viralpanel.studio.voice import (
+    EdgeTTSVoiceSynthesizer,
+    FallbackVoiceSynthesizer,
+    MockVoiceSynthesizer,
+)
 from viralpanel.tasks import _run_pipeline, build_default_services, trigger_daily_pipeline
 from viralpanel.telegram.client import MockTelegramClient, TelegramClient
 from viralpanel.telegram.service import SupervisionService
@@ -133,6 +137,11 @@ def test_edge_tts_failure_propagates_runtime_error_without_mock_fallback(tmp_pat
 
     monkeypatch.setattr("edge_tts.Communicate", BrokenCommunicate)
 
+    def _failing_direct(*args, **kwargs):
+        raise RuntimeError("WebSocket connection refused by Edge-TTS direto")
+
+    monkeypatch.setattr("viralpanel.studio.edge_ws.synthesize_edge_tts", _failing_direct)
+
     mock_called = {"called": False}
 
     def forbidden_mock_synth(*args, **kwargs):
@@ -142,7 +151,9 @@ def test_edge_tts_failure_propagates_runtime_error_without_mock_fallback(tmp_pat
     monkeypatch.setattr(MockVoiceSynthesizer, "synthesize", forbidden_mock_synth)
 
     chain = FallbackVoiceSynthesizer()
-    assert len(chain.synthesizers) == 1
+    # Dois sintetizadores Edge-TTS: direto (WebSocket stdlib) + biblioteca.
+    assert len(chain.synthesizers) == 2
+    assert all(isinstance(s, EdgeTTSVoiceSynthesizer) for s in chain.synthesizers)
     assert not any(isinstance(s, MockVoiceSynthesizer) for s in chain.synthesizers)
 
     with pytest.raises(RuntimeError, match="Todos os sintetizadores de voz falharam"):

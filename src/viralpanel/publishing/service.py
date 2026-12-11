@@ -1,3 +1,4 @@
+import logging
 import socket
 import urllib.error
 from datetime import datetime, timezone
@@ -12,14 +13,60 @@ from viralpanel.models import Asset, Publication, Script
 from viralpanel.publishing.auth import PlatformCredentials
 from viralpanel.publishing.base import BasePublisher, MockPublisher, PublicationResult
 from viralpanel.publishing.instagram import InstagramPublisher
-from viralpanel.publishing.metadata import MetadataGenerator
+from viralpanel.publishing.metadata import MetadataGenerator, PostMetadata
 from viralpanel.publishing.tiktok import TikTokPublisher
 from viralpanel.publishing.youtube import YouTubePublisher
 from viralpanel.telegram.notifier import TelegramNotifier
 
+logger = logging.getLogger(__name__)
+
 KNOWN_PLATFORMS = frozenset({"tiktok", "instagram", "youtube"})
 BLOCKING_PUBLICATION_STATUSES = ("published", "pending_reconciliation")
 PUBLICATION_LOCK_TTL_SECONDS = 3600
+
+
+def _clean_hashtags(tags: object) -> list[str]:
+    cleaned: list[str] = []
+    if isinstance(tags, (list, tuple)):
+        for tag in tags:
+            text = str(tag).lstrip("#").strip()
+            if text:
+                cleaned.append(text)
+    return cleaned
+
+
+def _metadata_from_profile(script: Script, platform: str) -> PostMetadata | None:
+    """Metadados por plataforma salvos pelo roteirista (script.metadata_json['profile']).
+
+    O roteirista do perfil (Zunto) já gera título/descrição/caption/hashtags por
+    plataforma; usar o que foi salvo (e aprovado) em vez de regenerar.
+    Retorna None quando não há metadados salvos — o gerador é usado então.
+    """
+    profile_data = (script.metadata_json or {}).get("profile") or {}
+    meta = (profile_data.get("metadata") or {}).get(platform)
+    if not isinstance(meta, dict):
+        return None
+    caption = str(meta.get("caption") or meta.get("description") or "").strip()
+    # O hook do perfil salvo tem precedência sobre o hook da linha Script:
+    # os metadados salvos (e aprovados) são a fonte de verdade por plataforma.
+    title = str(
+        meta.get("title") or profile_data.get("hook") or script.hook or caption
+    ).strip()[:120]
+    description = str(meta.get("description") or caption).strip()
+    hashtags = _clean_hashtags(meta.get("hashtags"))
+    if not caption and not title:
+        return None
+    hash_str = " ".join(f"#{tag}" for tag in hashtags)
+    formatted = caption
+    if hash_str and hash_str not in formatted:
+        formatted = f"{formatted} {hash_str}".strip()
+    return PostMetadata(
+        platform=platform,
+        title=title or "Você não sabia. Agora sabe.",
+        description=description,
+        hashtags=hashtags,
+        formatted_caption=formatted,
+    )
 
 
 def _normalize_platform_name(platform: str) -> str:
@@ -140,7 +187,16 @@ class PublishingService:
         scheduled_for: datetime | None = None,
         platforms: list[str] | None = None,
         locker: IdempotencyManager | None = None,
+        schedule: dict[str, datetime] | None = None,
     ) -> list[Publication]:
+        """Publica (ou agenda) o asset nas plataformas-alvo.
+
+        ``schedule`` dá um horário por plataforma (slots do perfil): cada
+        plataforma é agendada no seu próprio horário e nunca há publicação
+        imediata em massa. Quando ``schedule`` é passado, plataformas sem slot
+        são puladas. Sem ``schedule``, ``scheduled_for`` (único) vale para
+        todas as plataformas; sem nenhum dos dois, publica imediatamente.
+        """
         if asset is None or script is None:
             raise ValueError("Asset e Script são obrigatórios para publicação.")
 
@@ -155,6 +211,17 @@ class PublishingService:
         published_links: list[str] = []
 
         for platform in target_platforms:
+            if schedule is not None:
+                if platform not in schedule:
+                    logger.info(
+                        "Plataforma %s sem slot no plano de distribuição; pulando.",
+                        platform,
+                    )
+                    continue
+                platform_scheduled_for = schedule[platform]
+            else:
+                platform_scheduled_for = scheduled_for
+
             publisher = self.publishers[platform]
             lock_key = f"pub:{asset.id}:{platform}"
             if not active_locker.acquire_lock(
@@ -179,13 +246,15 @@ class PublishingService:
                     continue
 
                 try:
-                    metadata = self.metadata_generator.generate(
+                    metadata = _metadata_from_profile(
+                        script=script, platform=platform
+                    ) or self.metadata_generator.generate(
                         script=script, platform=platform
                     )
                     res = publisher.publish(
                         video_path=video_path,
                         metadata=metadata,
-                        scheduled_for=scheduled_for,
+                        scheduled_for=platform_scheduled_for,
                     )
                 except Exception as exc:
                     status_on_exc = (
@@ -198,7 +267,7 @@ class PublishingService:
                         platform=platform,
                         status=status_on_exc,
                         error_message=str(exc) or exc.__class__.__name__,
-                        scheduled_for=scheduled_for,
+                        scheduled_for=platform_scheduled_for,
                     )
 
                 if res.status == "pending_reconciliation":
@@ -212,7 +281,7 @@ class PublishingService:
                 pub_record = Publication(
                     asset_id=asset.id,
                     platform=platform,
-                    scheduled_for=scheduled_for,
+                    scheduled_for=platform_scheduled_for,
                     published_at=now_utc if final_status == "published" else None,
                     url=res.url,
                     status=final_status,
@@ -226,8 +295,18 @@ class PublishingService:
                     raise
 
                 persisted_publications.append(pub_record)
-                if res.success and res.url and final_status in ("published", "scheduled"):
-                    published_links.append(f"{platform.capitalize()}: {res.url}")
+                if res.success and final_status in ("published", "scheduled"):
+                    if res.url:
+                        published_links.append(f"{platform.capitalize()}: {res.url}")
+                    else:
+                        when = (
+                            platform_scheduled_for.isoformat()
+                            if platform_scheduled_for
+                            else "horário do plano"
+                        )
+                        published_links.append(
+                            f"{platform.capitalize()}: agendado para {when}"
+                        )
             finally:
                 active_locker.release_lock(lock_key)
 

@@ -341,3 +341,31 @@ def test_static_avatar_has_zero_temporal_pixel_variation(tmp_path):
 
 
 
+
+
+def test_audio_reactive_avatar_animator_long_narration(tmp_path):
+    """Avatar estático de narração longa (~45s) completa sem estourar o timeout.
+
+    Regressão: o comando único aplicava o filtro geq por frame e estourava os
+    90s em narrações longas. O caminho atual renderiza um frame e faz loop.
+    """
+    voice_path = tmp_path / "voice.wav"
+    avatar_path = tmp_path / "avatar.mp4"
+    img_path = tmp_path / "img.png"
+    ensure_default_avatar_image(img_path)
+
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=45",
+            "-c:a", "pcm_s16le",
+            str(voice_path),
+        ],
+        check=True,
+    )
+
+    animator = AudioReactiveAvatarAnimator(default_avatar_image=img_path)
+    out_path, dur = animator.generate_avatar_video(voice_path, avatar_path)
+
+    assert out_path.exists()
+    assert dur >= 44.0

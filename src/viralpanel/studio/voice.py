@@ -279,6 +279,38 @@ class EdgeTTSVoiceSynthesizer(BaseVoiceSynthesizer):
         self.rate = rate or settings.edge_tts_rate
         self.last_word_timestamps: list[dict] | None = None
 
+    def _fetch_audio(self, text: str, temp_mp3: Path) -> list[dict]:
+        """Busca o MP3 via edge-tts (aiohttp). Retorna os word timestamps."""
+        import edge_tts
+
+        word_timestamps: list[dict] = []
+
+        async def _run():
+            communicate = edge_tts.Communicate(
+                text,
+                self.voice,
+                rate=self.rate,
+                boundary="WordBoundary",
+            )
+            with open(temp_mp3, "wb") as mp3_file:
+                async for chunk in communicate.stream():
+                    chunk_type = chunk.get("type")
+                    if chunk_type == "audio":
+                        mp3_file.write(chunk["data"])
+                    elif chunk_type == "WordBoundary":
+                        start_sec = float(chunk["offset"]) / 10_000_000.0
+                        dur_sec = float(chunk["duration"]) / 10_000_000.0
+                        end_sec = start_sec + dur_sec
+                        word_timestamps.append({
+                            "word": str(chunk["text"]),
+                            "start": round(start_sec, 4),
+                            "end": round(end_sec, 4),
+                            "duration": round(dur_sec, 4),
+                        })
+
+        asyncio.run(_run())
+        return word_timestamps
+
     def synthesize(
         self,
         text: str,
@@ -295,32 +327,7 @@ class EdgeTTSVoiceSynthesizer(BaseVoiceSynthesizer):
         word_timestamps: list[dict] = []
 
         try:
-            import edge_tts
-
-            async def _run():
-                communicate = edge_tts.Communicate(
-                    text,
-                    self.voice,
-                    rate=self.rate,
-                    boundary="WordBoundary",
-                )
-                with open(temp_mp3, "wb") as mp3_file:
-                    async for chunk in communicate.stream():
-                        chunk_type = chunk.get("type")
-                        if chunk_type == "audio":
-                            mp3_file.write(chunk["data"])
-                        elif chunk_type == "WordBoundary":
-                            start_sec = float(chunk["offset"]) / 10_000_000.0
-                            dur_sec = float(chunk["duration"]) / 10_000_000.0
-                            end_sec = start_sec + dur_sec
-                            word_timestamps.append({
-                                "word": str(chunk["text"]),
-                                "start": round(start_sec, 4),
-                                "end": round(end_sec, 4),
-                                "duration": round(dur_sec, 4),
-                            })
-
-            asyncio.run(_run())
+            word_timestamps = self._fetch_audio(text, temp_mp3)
 
             if not shutil.which("ffmpeg"):
                 raise RuntimeError("FFmpeg é obrigatório para converter a síntese Edge-TTS MP3 para WAV.")
@@ -373,6 +380,27 @@ class EdgeTTSVoiceSynthesizer(BaseVoiceSynthesizer):
         finally:
             if temp_mp3.exists():
                 temp_mp3.unlink(missing_ok=True)
+
+
+class DirectEdgeTTSVoiceSynthesizer(EdgeTTSVoiceSynthesizer):
+    """Edge-TTS via WebSocket stdlib (edge_ws): funciona atrás do proxy MITM.
+
+    O edge-tts (aiohttp) rejeita o handshake quando o proxy responde
+    ``Connection: upgrade, close`` e fixa o SSL no bundle do certifi (sem o
+    CA do proxy). Este caminho usa framing manual tolerante e o contexto SSL
+    padrão (que honra SSL_CERT_FILE). Mesma voz, mesmo pós-processamento.
+    """
+
+    def _fetch_audio(self, text: str, temp_mp3: Path) -> list[dict]:
+        from viralpanel.studio.edge_ws import synthesize_edge_tts
+
+        mp3_bytes, word_timestamps = synthesize_edge_tts(
+            text,
+            voice=self.voice,
+            rate=self.rate,
+        )
+        temp_mp3.write_bytes(mp3_bytes)
+        return word_timestamps
 
 
 class PreSynthesizedVoice(BaseVoiceSynthesizer):
@@ -482,7 +510,7 @@ class PreSynthesizedVoice(BaseVoiceSynthesizer):
 
 
 class FallbackVoiceSynthesizer(BaseVoiceSynthesizer):
-    """Cadeia de sintetizadores: XTTS v2 (se configurado e com voz de referência) -> Edge-TTS pt-BR -> Mock."""
+    """Cadeia: XTTS v2 -> Edge-TTS direto (WebSocket stdlib) -> Edge-TTS (edge-tts/aiohttp) -> Mock."""
 
     def __init__(self, synthesizers: list[BaseVoiceSynthesizer] | None = None):
         self.last_word_timestamps: list[dict] | None = None
@@ -499,7 +527,13 @@ class FallbackVoiceSynthesizer(BaseVoiceSynthesizer):
                 except Exception as e:
                     logger.warning("Falha ao inicializar XTTS: %s", e)
 
-            # 2. Edge-TTS Neural pt-BR (padrão principal de alta fidelidade)
+            # 2a. Edge-TTS direto via WebSocket stdlib (funciona atrás do proxy MITM)
+            try:
+                self.synthesizers.append(DirectEdgeTTSVoiceSynthesizer(voice=settings.edge_tts_voice, rate=settings.edge_tts_rate))
+            except Exception as e:
+                logger.warning("Falha ao inicializar Edge-TTS direto: %s", e)
+
+            # 2b. Edge-TTS Neural pt-BR via edge-tts (padrão principal de alta fidelidade)
             try:
                 self.synthesizers.append(EdgeTTSVoiceSynthesizer(voice=settings.edge_tts_voice, rate=settings.edge_tts_rate))
             except Exception as e:
