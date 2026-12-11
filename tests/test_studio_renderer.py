@@ -470,13 +470,13 @@ def test_avatar_reaction_overlay_pixel_transparency_and_no_white_box(tmp_path):
         idx = (y * 1080 + x) * 3
         return raw_bytes[idx], raw_bytes[idx + 1], raw_bytes[idx + 2]
 
-    # Amostragem no quadrante calibrado do avatar (X in [48, 308], Y in [250, 510], size=260):
+    # Amostragem no quadrante calibrado do avatar (X in [48, 308], Y in [920, 1180], size=260):
     box_x0 = SafeZones9x16.AVATAR_MARGIN_LEFT  # 48
-    box_y0 = SafeZones9x16.AVATAR_MARGIN_TOP  # 250
+    box_y0 = SafeZones9x16.AVATAR_MARGIN_TOP  # 920
     box_x1 = box_x0 + SafeZones9x16.AVATAR_SIZE  # 308
-    box_y1 = box_y0 + SafeZones9x16.AVATAR_SIZE  # 510
+    box_y1 = box_y0 + SafeZones9x16.AVATAR_SIZE  # 1180
     cx = box_x0 + SafeZones9x16.AVATAR_SIZE // 2  # 178
-    cy = box_y0 + SafeZones9x16.AVATAR_SIZE // 2  # 380
+    cy = box_y0 + SafeZones9x16.AVATAR_SIZE // 2  # 1050
 
     # a) Canto superior esquerdo do bounding box do avatar: DEVE ser magenta puro
     r, g, b = get_pixel_rgb(box_x0 + 10, box_y0 + 10)
@@ -992,7 +992,7 @@ def test_build_reaction_filter_complex_lavfi(tmp_path):
     assert "split=2" not in fc
     assert "boxblur=" not in fc
     assert "[0:v]setsar=1[bg]" in fc
-    assert "[bg][pip]overlay=48:250" in fc
+    assert "[bg][pip]overlay=48:920" in fc
     assert ":fontsdir='" in fc
 
 
@@ -1135,7 +1135,7 @@ def test_build_reaction_filter_complex_applies_framing_cycle(tmp_path):
         assert "crop=w='trunc(iw*0.9/2)*2'" in fc, f"crop de enquadramento ausente p/ {source_w}x{source_h}"
         assert "mod(floor(t/3.5),3)" in fc, f"ciclo de pan ausente p/ {source_w}x{source_h}"
         assert "[framed]" in fc
-        assert "[framed][pip]overlay=48:250" in fc
+        assert "[framed][pip]overlay=48:920" in fc
         assert "[stage][pip]" not in fc and "[bg][pip]" not in fc
 
 
@@ -1199,7 +1199,7 @@ def test_reaction_framing_changes_between_pan_positions(tmp_path):
         return raw_path.read_bytes()
 
     def band_diff(raw_a: bytes, raw_b: bytes) -> float:
-        # Faixa do foreground (y 520..580, x 40..160): abaixo do PIP (y<=510),
+        # Faixa do foreground (y 520..580, x 40..160): acima do PIP (y 920..1180),
         # acima das legendas (y>=1200) — só o palco muda com o pan.
         total = 0
         count = 0

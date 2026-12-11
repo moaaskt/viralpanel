@@ -80,12 +80,14 @@ class SafeZones9x16:
     SUBTITLE_Y_MIN: Final[int] = 1200
     SUBTITLE_Y_MAX: Final[int] = 1390
 
-    # Avatar Reaction: canto SUPERIOR ESQUERDO — fora da coluna de botões
-    # (x >= 940), da faixa de descrição (y >= 1500) e das abas do topo (y < 220).
-    # Bounding box: X in [48, 308], Y in [250, 510], dentro da área segura [250, 1400].
+    # Avatar Reaction: canto INFERIOR ESQUERDO, logo acima da caixa de
+    # legenda (topo defensivo y=1200) — fora da coluna de botões (x >= 940)
+    # e da faixa de descrição (y >= 1500). PIP 260px: topo y=920 -> base
+    # y=1180, 20px de folga até a legenda. Bounding box: X in [48, 308],
+    # Y in [920, 1180], dentro da área segura [250, 1400].
     AVATAR_SIZE: Final[int] = 260
     AVATAR_MARGIN_LEFT: Final[int] = 48
-    AVATAR_MARGIN_TOP: Final[int] = 250
+    AVATAR_MARGIN_TOP: Final[int] = 920
 
     # Palco Cinematic Backdrop (foreground + plano de fundo desfocado)
     STAGE_FG_Y_TOP: Final[int] = 240

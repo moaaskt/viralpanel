@@ -454,8 +454,8 @@ class InspectionRunner:
         vf_filters: list[str] = [
             "drawbox=x=80:y=260:w=920:h=720:color=#334155@0.55:t=fill",
             # Elementos dinâmicos determinísticos comprovando vídeo-base ativo em 24fps
-            # Caixa azul em y=600..740: fora da bounding box do avatar top-left
-            # (Y 250..510) para não contaminar a inspeção de transparência dos cantos.
+            # Caixa azul em y=600..740: fora da bounding box do avatar bottom-left
+            # (Y 920..1180) para não contaminar a inspeção de transparência dos cantos.
             f"drawbox=x='140+580*(0.5+0.5*sin(2*PI*t/2.5))':y=600:w=140:h=140:color=#38bdf8:t=fill",
             f"drawbox=x=140:y=740:w='800*(t/{duration})':h=24:color=#10b981:t=fill",
         ]

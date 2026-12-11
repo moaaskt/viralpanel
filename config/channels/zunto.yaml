@@ -15,7 +15,7 @@ brand:
 # Zunto é mascote: substitui o avatar/voz do criador no Studio
 studio:
   avatar_source: assets/zunto_mascot.png      # mascote oficial, já existe no repo
-  layout: reaction                             # formato de referência: cenas + mascote PIP no canto superior esquerdo
+  layout: reaction                             # formato de referência: cenas + mascote PIP no canto inferior esquerdo, logo acima da legenda
   layout_fallback: full_avatar                 # só quando não há cenas/vídeo-fonte real
   # Área segura oficial 1080x1920 (especificação do Moacir, 2026-12-11):
   # legenda e selo ficam ENTRE as alturas 250 e 1400 e a pelo menos 160px da

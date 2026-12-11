@@ -79,10 +79,10 @@ def test_safe_zones_9x16_constants():
     assert safe.SUBTITLE_Y_MAX <= safe.SAFE_ZONE_BOTTOM
     assert safe.WIDTH - safe.SUBTITLE_MARGIN_RIGHT <= safe.SAFE_ZONE_RIGHT_EDGE_MAX
 
-    # Avatar PIP calibrado no canto superior esquerdo (X in [48, 308], Y in [250, 510])
+    # Avatar PIP calibrado no canto inferior esquerdo, logo acima da legenda (X in [48, 308], Y in [920, 1180])
     assert safe.AVATAR_SIZE == 260
     assert safe.AVATAR_MARGIN_LEFT == 48
-    assert safe.AVATAR_MARGIN_TOP == 250
+    assert safe.AVATAR_MARGIN_TOP == 920
 
     # Palco Cinematic Backdrop
     assert safe.STAGE_FG_Y_TOP == 240
@@ -217,20 +217,20 @@ def test_avatar_safe_zone_conformance():
 
 
 def test_avatar_vertical_conformance():
-    """Comprova Y_avatar_min=250 e Y_avatar_max=510, dentro da área segura [250, 1400]."""
+    """Comprova Y_avatar_min=920 e Y_avatar_max=1180, dentro da área segura [250, 1400]."""
     safe = SafeZones9x16()
     y_avatar_min = safe.AVATAR_MARGIN_TOP
     y_avatar_max = safe.AVATAR_MARGIN_TOP + safe.AVATAR_SIZE
 
-    assert y_avatar_min == 250
-    assert y_avatar_max == 510
+    assert y_avatar_min == 920
+    assert y_avatar_max == 1180
     assert y_avatar_min >= safe.SAFE_ZONE_TOP
     assert y_avatar_max <= safe.SAFE_ZONE_BOTTOM
 
 
 def test_subtitle_and_avatar_no_overlap_with_outline():
-    """Prova: avatar (y<=510) e legendas (y>=1200) não se sobrepõem — separados
-    verticalmente por >= 690px; borda direita da caixa de legenda <= 920."""
+    """Prova: avatar (y 920-1180) e legendas (y>=1200) não se sobrepõem — separados
+    verticalmente por 20px; borda direita da caixa de legenda <= 920."""
     safe = SafeZones9x16()
     box_padding = 16
     x_text_max = safe.WIDTH - safe.SUBTITLE_MARGIN_RIGHT
@@ -240,8 +240,8 @@ def test_subtitle_and_avatar_no_overlap_with_outline():
     assert x_text_max == 640
     assert x_box_max == 656
     assert x_box_max <= safe.SAFE_ZONE_RIGHT_EDGE_MAX
-    assert y_avatar_max == 510
-    assert safe.SUBTITLE_Y_MIN - y_avatar_max >= 690
+    assert y_avatar_max == 1180
+    assert safe.SUBTITLE_Y_MIN - y_avatar_max >= 20
 
 
 def test_stage_fg_conformance():
@@ -391,7 +391,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 def test_subtitle_vertical_optical_alignment_with_avatar(tmp_path):
     """Mede empiricamente no libass a contenção vertical da legenda (2 linhas e 1 linha)
     na zona [1200, 1390], dentro da área segura [250, 1400], e a folga até a borda
-    direita (x<=920). O avatar hoje é top-left, então a invariante é a contenção na
+    direita (x<=920). O avatar hoje é bottom-left, logo acima da legenda, então a invariante é a contenção na
     área segura — não mais o alinhamento com o centro do avatar."""
     assert shutil.which("ffmpeg") is not None, "FFmpeg deve estar disponível no ambiente de teste."
 
@@ -483,7 +483,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     assert max_x_2l <= 656 and (safe.SAFE_ZONE_RIGHT_EDGE_MAX - max_x_2l) >= 24
 
     # Frame 1: bloco de 1 linha contido na mesma zona, sem forçar alinhamento com o avatar
-    # (o avatar hoje é top-left; a invariante é a contenção na área segura).
+    # (o avatar hoje é bottom-left; a invariante é a contenção na área segura).
     min_x_1l, max_x_1l, min_y_1l, max_y_1l = _measure_box(1)
     assert safe.SUBTITLE_Y_MIN <= min_y_1l <= max_y_1l <= safe.SUBTITLE_Y_MAX, (
         f"Bloco de 1 linha [{min_y_1l}, {max_y_1l}] fora da zona de legendas "
