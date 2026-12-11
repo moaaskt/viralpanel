@@ -24,9 +24,11 @@ from viralpanel.studio.avatar import (
     ensure_default_avatar_image,
 )
 from viralpanel.studio.renderer import (
+    FULL_AVATAR_SIZE,
     ReactionCompositionSpec,
     ReactionVideoRenderer,
     StudioRenderRequest,
+    build_full_avatar_filter_complex,
     build_reaction_filter_complex,
     calculate_stage_foreground_dimensions,
     classify_stage_strategy,
@@ -1123,3 +1125,251 @@ def test_reaction_renderer_renders_cinematic_backdrop_e2e(tmp_path):
 
 
 
+
+
+# =============================================================================
+# Layout full_avatar (perfil Zunto): nenhum frame do vídeo-fonte no vídeo final
+# =============================================================================
+
+def test_render_request_rejects_unknown_layout(tmp_path):
+    with pytest.raises(ValueError, match="Layout de renderização desconhecido"):
+        StudioRenderRequest(
+            run_id="run-x",
+            source_video_path=tmp_path / "source.mp4",
+            avatar_video_path=tmp_path / "avatar.mp4",
+            voice_audio_path=tmp_path / "narration.wav",
+            ass_subtitle_path=tmp_path / "subs.ass",
+            output_path=tmp_path / "out.mp4",
+            layout="side_by_side",
+        )
+
+
+def test_build_full_avatar_filter_complex_has_no_source_video(tmp_path):
+    filt = build_full_avatar_filter_complex(
+        composition=ReactionCompositionSpec(),
+        avatar_size=FULL_AVATAR_SIZE,
+        escaped_ass="subs.ass",
+        fonts_dir=tmp_path,
+    )
+    assert f"scale={FULL_AVATAR_SIZE}:{FULL_AVATAR_SIZE}" in filt
+    assert "overlay=(W-w)/2:(H-h)/2-150" in filt
+    assert "ass='subs.ass'" in filt
+    assert "boxblur" not in filt
+    assert "split" not in filt
+
+
+def test_full_avatar_render_ignores_missing_source_video(tmp_path):
+    audio_path, _ = MockVoiceSynthesizer(min_duration=1.5, max_duration=3.0).synthesize(
+        "Uma vaca tem uma melhor amiga e produz menos leite longe dela.",
+        tmp_path / "narration.wav",
+    )
+    avatar_path, _ = MockAvatarAnimator(width=240, height=240).generate_avatar_video(
+        audio_path, tmp_path / "avatar.mp4"
+    )
+    cues = build_cues_from_script(
+        "Uma vaca tem uma melhor amiga.",
+        total_duration=2.0,
+        max_words_per_cue=4,
+    )
+    ass_file = write_ass_subtitles(cues, tmp_path / "subs.ass")
+
+    request = StudioRenderRequest(
+        run_id="run-full-avatar",
+        source_video_path=tmp_path / "nao-existe.mp4",
+        avatar_video_path=avatar_path,
+        voice_audio_path=audio_path,
+        ass_subtitle_path=ass_file,
+        output_path=tmp_path / "final_full_avatar.mp4",
+        voice_duration=2.0,
+        layout="full_avatar",
+    )
+    out, dur = ReactionVideoRenderer().render_from_request(request)
+
+    assert out.exists()
+    assert dur >= 1.4
+    width, height = probe_video_dimensions(out)
+    assert (width, height) == (1080, 1920)
+
+
+def test_full_avatar_render_command_has_no_source_input(tmp_path, monkeypatch):
+    captured_commands: list = []
+    original_run = subprocess.run
+
+    def mock_run(cmd, *args, **kwargs):
+        captured_commands.append(cmd)
+        if cmd[0] == "ffprobe":
+            return subprocess.CompletedProcess(args=cmd, returncode=0, stdout='{"streams":[{"width":1080,"height":1920}]}', stderr="")
+        out_file = Path(cmd[-1])
+        out_file.parent.mkdir(parents=True, exist_ok=True)
+        out_file.write_bytes(b"MOCKRENDER")
+        return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", mock_run)
+    monkeypatch.setattr(shutil, "which", lambda x: "/usr/bin/" + x)
+    monkeypatch.setattr("viralpanel.studio.renderer.probe_duration", lambda p: 3.0)
+
+    source_vid = tmp_path / "source.mp4"
+    source_vid.write_bytes(b"DUMMY_SOURCE")
+    request = StudioRenderRequest(
+        run_id="run-full-avatar-cmd",
+        source_video_path=source_vid,
+        avatar_video_path=tmp_path / "avatar.mp4",
+        voice_audio_path=tmp_path / "audio.wav",
+        ass_subtitle_path=tmp_path / "subs.ass",
+        output_path=tmp_path / "output.mp4",
+        voice_duration=3.0,
+        layout="full_avatar",
+    )
+    out, dur = ReactionVideoRenderer().render_from_request(request)
+    assert out == tmp_path / "output.mp4"
+
+    ffmpeg_cmds = [c for c in captured_commands if c[0] == "ffmpeg" and "-filter_complex" in c]
+    assert len(ffmpeg_cmds) == 1
+    cmd_text = " ".join(ffmpeg_cmds[0])
+    assert "source.mp4" not in cmd_text
+    assert "color=c=#0A0A0A" in cmd_text
+
+
+def test_studio_service_produce_passes_full_avatar_layout(tmp_path):
+    eng = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(eng)
+    factory = sessionmaker(bind=eng, expire_on_commit=False)
+
+    received_requests: list[StudioRenderRequest] = []
+
+    class SpyRenderer:
+        def render_from_request(self, request: StudioRenderRequest) -> tuple[Path, float]:
+            received_requests.append(request)
+            request.output_path.parent.mkdir(parents=True, exist_ok=True)
+            request.output_path.write_bytes(b"SPY_OUTPUT_VIDEO")
+            return request.output_path, 3.5
+
+    service = StudioService(
+        voice_synthesizer=MockVoiceSynthesizer(min_duration=2.0, max_duration=2.0),
+        avatar_animator=MockAvatarAnimator(width=240, height=240),
+        renderer=SpyRenderer(),  # type: ignore
+        storage=StorageManager(tmp_path),
+        layout="full_avatar",
+    )
+
+    with factory() as db:
+        src = SourceVideo(url="https://www.tiktok.com/@creator/video/102", author="creator", score=90.0)
+        db.add(src)
+        db.flush()
+        script = Script(
+            source_video_id=src.id,
+            hook="Hook de teste",
+            script_text="Texto do script de teste para validar o layout full_avatar.",
+            version=1,
+        )
+        db.add(script)
+        db.commit()
+
+        final_asset = service.produce(db=db, run_id="run-spy-full-avatar", script=script)
+
+        assert len(received_requests) == 1
+        assert received_requests[0].layout == "full_avatar"
+        assert final_asset.asset_type == "final_video"
+
+
+# ---------------------------------------------------------------------------
+# Layout fallback: reaction (referência) com full_avatar só quando não há cenas
+# ---------------------------------------------------------------------------
+def _make_spy_service(tmp_path, **service_kwargs):
+    received_requests: list[StudioRenderRequest] = []
+
+    class SpyRenderer:
+        def render_from_request(self, request: StudioRenderRequest) -> tuple[Path, float]:
+            received_requests.append(request)
+            request.output_path.parent.mkdir(parents=True, exist_ok=True)
+            request.output_path.write_bytes(b"SPY_OUTPUT_VIDEO")
+            return request.output_path, 3.5
+
+    service = StudioService(
+        voice_synthesizer=MockVoiceSynthesizer(min_duration=2.0, max_duration=2.0),
+        avatar_animator=MockAvatarAnimator(width=240, height=240),
+        renderer=SpyRenderer(),  # type: ignore
+        storage=StorageManager(tmp_path),
+        **service_kwargs,
+    )
+    return service, received_requests
+
+
+def _setup_script_db(tmp_path):
+    eng = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(eng)
+    factory = sessionmaker(bind=eng, expire_on_commit=False)
+    with factory() as db:
+        src = SourceVideo(url="https://www.tiktok.com/@creator/video/103", author="creator", score=90.0)
+        db.add(src)
+        db.flush()
+        script = Script(
+            source_video_id=src.id,
+            hook="Hook de teste",
+            script_text="Texto do script de teste para validar o fallback de layout.",
+            version=1,
+        )
+        db.add(script)
+        db.commit()
+        return factory, script.id
+
+
+def test_studio_service_produce_falls_back_to_full_avatar_without_source_video(tmp_path):
+    """Sem vídeo-fonte real e com fallback configurado, produce usa full_avatar."""
+    service, received_requests = _make_spy_service(
+        tmp_path, layout="reaction", layout_fallback="full_avatar"
+    )
+    factory, script_id = _setup_script_db(tmp_path)
+
+    with factory() as db:
+        script = db.get(Script, script_id)
+        final_asset = service.produce(db=db, run_id="run-fallback", script=script)
+
+    assert len(received_requests) == 1
+    assert received_requests[0].layout == "full_avatar"
+    assert final_asset.asset_type == "final_video"
+
+
+def test_studio_service_produce_keeps_reaction_with_real_source_video(tmp_path):
+    """Com vídeo-fonte real no run, produce mantém o layout reaction."""
+    run_id = "run-with-source"
+    source_dir = tmp_path / "runs" / run_id / "source"
+    source_dir.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=#334155:s=360x640:r=24:d=2",
+            "-f", "lavfi", "-i", "sine=frequency=220:duration=2",
+            "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+            str(source_dir / "source.mp4"),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=60,
+    )
+
+    service, received_requests = _make_spy_service(
+        tmp_path, layout="reaction", layout_fallback="full_avatar"
+    )
+    factory, script_id = _setup_script_db(tmp_path)
+
+    with factory() as db:
+        script = db.get(Script, script_id)
+        service.produce(db=db, run_id=run_id, script=script)
+
+    assert len(received_requests) == 1
+    assert received_requests[0].layout == "reaction"
+    assert received_requests[0].source_video_path.name == "source.mp4"
+
+
+def test_studio_service_produce_without_fallback_keeps_reaction_placeholder(tmp_path):
+    """Sem fallback configurado, o comportamento antigo é mantido: reaction com
+    vídeo-fonte placeholder gerado."""
+    service, received_requests = _make_spy_service(tmp_path, layout="reaction")
+    factory, script_id = _setup_script_db(tmp_path)
+
+    with factory() as db:
+        script = db.get(Script, script_id)
+        service.produce(db=db, run_id="run-no-fallback", script=script)
+
+    assert len(received_requests) == 1
+    assert received_requests[0].layout == "reaction"

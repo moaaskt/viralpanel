@@ -236,8 +236,24 @@ class InstagramPublisher(BasePublisher):
                 caption=metadata.formatted_caption,
                 scheduled_for=scheduled_for,
             )
+            if scheduled_for:
+                # Container agendado: a Meta publica sozinha no horário. A partir
+                # daqui um timeout é incerto (o container pode ser publicado).
+                publish_dispatched = True
             self._upload_resumable_binary(upload_uri=upload_uri, video_bytes=video_bytes)
             self._poll_container_status(creation_id=creation_id)
+
+            if scheduled_for:
+                # NÃO chamar media_publish: publicaria o Reel imediatamente,
+                # anulando o agendamento.
+                return PublicationResult(
+                    success=True,
+                    platform=self.platform_name,
+                    publication_id=creation_id,
+                    url=None,
+                    status="scheduled",
+                    scheduled_for=scheduled_for,
+                )
 
             publish_dispatched = True
             media_id = self._publish_container(creation_id=creation_id)

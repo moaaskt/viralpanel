@@ -78,6 +78,10 @@ class GeneratedScriptSchema(BaseModel):
     cta: str | None = Field(default=None, description="Chamada para ação opcional")
     estimated_duration_seconds: float = Field(ge=10, le=75)
     factual_claims: list[FactualClaim] = Field(default_factory=list)
+    profile_data: dict | None = Field(
+        default=None,
+        description="JSON validado do perfil de canal (ex.: Zunto), quando o roteiro veio de um perfil",
+    )
 
     @property
     def full_text(self) -> str:
@@ -131,6 +135,7 @@ class ScriptWriter(ABC):
 # =============================================================================
 class GeminiScriptWriter(ScriptWriter):
     ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    response_schema: dict = RESPONSE_SCHEMA
 
     def __init__(
         self,
@@ -170,7 +175,7 @@ class GeminiScriptWriter(ScriptWriter):
             "generationConfig": {
                 "temperature": 0.8,
                 "responseMimeType": "application/json",
-                "responseSchema": RESPONSE_SCHEMA,
+                "responseSchema": self.response_schema,
             },
         }
 

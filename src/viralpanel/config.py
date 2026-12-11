@@ -12,8 +12,8 @@ class Settings(BaseSettings):
     timezone: str = "America/Sao_Paulo"
     log_level: str = "INFO"
     gemini_api_key: str | None = None
-    gemini_model: str = "gemini-2.5-flash"
-    gemini_fallback_model: str = "gemini-2.5-flash-lite"
+    gemini_model: str = "gemini-3.5-flash"
+    gemini_fallback_model: str = "gemini-3.5-flash-lite"
     groq_api_key: str | None = None
     groq_model: str = "llama-3.3-70b-versatile"
     openrouter_api_key: str | None = None
@@ -31,6 +31,13 @@ class Settings(BaseSettings):
     telegram_webhook_secret: str | None = None
     tiktok_cookies_path: str | None = None
     tiktok_access_token: str | None = None
+    tiktok_refresh_token: str | None = None
+    tiktok_client_key: str | None = None
+    tiktok_client_secret: str | None = None
+    tiktok_open_id: str | None = None
+    tiktok_token_expires_at: str | None = None
+    tiktok_refresh_expires_at: str | None = None
+    tiktok_scope: str | None = None
     instagram_access_token: str | None = None
     instagram_account_id: str | None = None
     facebook_page_id: str | None = None

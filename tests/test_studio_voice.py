@@ -339,6 +339,11 @@ def test_fallback_voice_synthesizer_blocks_mock_when_mock_mode_false(tmp_path, m
 
     monkeypatch.setattr("edge_tts.Communicate", FailingCommunicate)
 
+    def _failing_direct(*args, **kwargs):
+        raise RuntimeError("Edge-TTS direto unreachable in production")
+
+    monkeypatch.setattr("viralpanel.studio.edge_ws.synthesize_edge_tts", _failing_direct)
+
     chain = FallbackVoiceSynthesizer()
     assert not any(isinstance(s, MockVoiceSynthesizer) for s in chain.synthesizers)
 

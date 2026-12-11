@@ -550,3 +550,92 @@ def test_process_callback_rolls_back_on_publishing_failure(tmp_path, monkeypatch
         assert db.scalars(select(Publication)).all() == []
 
 
+
+
+# =============================================================================
+# Preview de aprovação com fatos + fontes (perfil Zunto)
+# =============================================================================
+
+def _sample_profile_data() -> dict:
+    return {
+        "topic": "animais",
+        "hook": "Uma vaca tem uma melhor amiga.",
+        "promise": "e esse nem é o mais bizarro",
+        "facts": [
+            {"n": 1, "text": "Vacas escolhem uma melhor amiga no rebanho.", "scene": "[NÚMERO 1]", "source": "Universidade de Northampton"},
+            {"n": 2, "text": "Separada da amiga, a vaca produz menos leite.", "scene": "[NÚMERO 2]", "source": "Universidade de Northampton"},
+        ],
+        "loop_line": "E tudo começa com uma vaca e sua melhor amiga.",
+        "full_narration": "Uma vaca tem uma melhor amiga. Vacas escolhem uma melhor amiga no rebanho. Separada da amiga, a vaca produz menos leite. E tudo começa com uma vaca e sua melhor amiga.",
+        "metadata": {
+            "tiktok": {"caption": "Você sabia?", "hashtags": ["curiosidades"]},
+            "youtube": {"title": "5 segredos das vacas", "description": "Fatos sobre vacas.", "hashtags": ["#shorts"]},
+            "instagram": {"caption": "Você sabia?", "hashtags": ["curiosidades"], "stories": ["enquete: qual fato?"]},
+        },
+    }
+
+
+def test_send_approval_request_with_preview_sends_facts_message_first(tmp_path):
+    from viralpanel.telegram.approval import send_approval_request
+
+    video_file = tmp_path / "final.mp4"
+    video_file.write_bytes(b"MOCKMP4DATA")
+    client = MockTelegramClient(default_chat_id=AUTHORIZED_CHAT_ID)
+
+    send_approval_request(
+        client=client,
+        run_id="run-preview-1",
+        video_path=video_file,
+        hook="Uma vaca tem uma melhor amiga.",
+        score=88.0,
+        preview="🎬 PAUTA: animais\n\n1. Vacas escolhem uma melhor amiga — fonte: Universidade de Northampton",
+    )
+
+    assert len(client.messages) == 1
+    assert "PAUTA: animais" in client.messages[0]["text"]
+    assert "Universidade de Northampton" in client.messages[0]["text"]
+    assert len(client.videos) == 1
+    assert "Uma vaca tem uma melhor amiga." in client.videos[0]["caption"]
+
+
+def test_send_approval_request_without_preview_sends_only_video(tmp_path):
+    from viralpanel.telegram.approval import send_approval_request
+
+    video_file = tmp_path / "final.mp4"
+    video_file.write_bytes(b"MOCKMP4DATA")
+    client = MockTelegramClient(default_chat_id=AUTHORIZED_CHAT_ID)
+
+    send_approval_request(
+        client=client,
+        run_id="run-preview-2",
+        video_path=video_file,
+        hook="Gancho qualquer.",
+        score=10.0,
+    )
+
+    assert len(client.messages) == 0
+    assert len(client.videos) == 1
+
+
+def test_supervised_mode_sends_facts_preview_when_profile_present(tmp_path):
+    factory, run_id, asset_id, src_id = _setup_db_with_produced_video(tmp_path)
+    client = MockTelegramClient(default_chat_id=AUTHORIZED_CHAT_ID)
+    service = _make_service(client=client, supervised_mode=True)
+
+    with factory() as db:
+        script = db.scalars(select(Script)).first()
+        script.metadata_json = {"profile": _sample_profile_data()}
+        db.commit()
+
+    with factory() as db:
+        run = db.get(PipelineRun, run_id)
+        asset = db.get(Asset, asset_id)
+        status = service.handle_post_production(
+            db, run, asset, hook="Uma vaca tem uma melhor amiga.", score=88.0
+        )
+        assert status == "awaiting_approval"
+        assert len(client.messages) == 1
+        assert "PAUTA: animais" in client.messages[0]["text"]
+        assert "Universidade de Northampton" in client.messages[0]["text"]
+        assert "LOOP:" in client.messages[0]["text"]
+        assert len(client.videos) == 1

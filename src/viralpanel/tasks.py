@@ -1,6 +1,6 @@
 import logging
 import time
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -13,11 +13,12 @@ from viralpanel.discovery.tiktok import MockDiscoveryScraper, TikTokDiscoveryScr
 from viralpanel.idempotency import IdempotencyManager
 from viralpanel.media.downloader import MediaDownloader, MockMediaDownloader
 from viralpanel.media.transcriber import MockTranscriber, WhisperTranscriber
-from viralpanel.models import PipelineRun, Script, SourceVideo
+from viralpanel.models import PipelineRun, Publication, Script, SourceVideo
 from viralpanel.publishing.base import MockPublisher
 from viralpanel.publishing.service import PublishingService
 from viralpanel.media.visual_gate import SourceVisualQualityError
 from viralpanel.scripting.gemini import FallbackScriptWriter, MockGeminiScriptWriter
+from viralpanel.scripting.zunto import create_zunto_script_writer
 from viralpanel.scripting.service import InsufficientSpeechError, ScriptingService
 
 logger = logging.getLogger(__name__)
@@ -26,6 +27,114 @@ from viralpanel.studio.service import StudioService
 from viralpanel.studio.voice import FallbackVoiceSynthesizer, MockVoiceSynthesizer
 from viralpanel.telegram.client import MockTelegramClient, TelegramClient
 from viralpanel.telegram.service import SupervisionService
+
+
+def _resolve_studio_layout() -> str:
+    """Layout de renderização do perfil Zunto (reaction), com fallback para full_avatar."""
+    try:
+        from viralpanel.scripting.zunto import load_default_zunto_profile
+
+        layout = load_default_zunto_profile().cfg.get("studio", {}).get("layout", "reaction")
+        return layout if layout in ("reaction", "full_avatar") else "reaction"
+    except Exception:
+        return "reaction"
+
+
+def _resolve_studio_layout_fallback() -> str | None:
+    """Layout de fallback do perfil Zunto (full_avatar), usado só quando não há cenas."""
+    try:
+        from viralpanel.scripting.zunto import load_default_zunto_profile
+
+        fallback = load_default_zunto_profile().cfg.get("studio", {}).get("layout_fallback")
+        return fallback if fallback in ("reaction", "full_avatar") else None
+    except Exception:
+        return None
+
+
+# Status de Publication que ocupam um slot da grade: algo será postado naquele
+# horário. "failed" NÃO ocupa — a recusa fail-closed do TikTok p/ agendamento
+# futuro, por exemplo, não reserva nada e o slot fica livre p/ o próximo vídeo.
+OCCUPYING_PUBLICATION_STATUSES = ("scheduled", "pending_reconciliation")
+SCHEDULE_LOOKAHEAD_DAYS = 7
+
+
+def _normalize_slot_instant(value: datetime, tz) -> datetime:
+    """Instante absoluto (UTC) de um horário agendado, p/ comparar slots.
+
+    O banco pode devolver o valor sem tzinfo (ex.: SQLite); nesse caso o
+    horário foi gravado no fuso do perfil.
+    """
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=tz)
+    return value.astimezone(timezone.utc)
+
+
+def _occupied_publication_slots(db: Session, tz) -> set[tuple[str, datetime]]:
+    """Slots (plataforma, instante) já reservados por publicações agendadas.
+
+    Lê a tabela publications sem filtro de data no SQL (a tabela é pequena e
+    isso evita divergências de comparação de datetimes entre Postgres/SQLite);
+    o filtro por instante é feito em Python, na comparação com o candidato.
+    """
+    occupied: set[tuple[str, datetime]] = set()
+    if db is None:
+        return occupied
+    rows = db.scalars(
+        select(Publication).where(
+            Publication.status.in_(OCCUPYING_PUBLICATION_STATUSES),
+            Publication.scheduled_for.is_not(None),
+        )
+    ).all()
+    for row in rows:
+        occupied.add((row.platform, _normalize_slot_instant(row.scheduled_for, tz)))
+    return occupied
+
+
+def _resolve_publish_schedule(
+    video_id: str, now: datetime | None = None, db: Session | None = None
+) -> dict[str, datetime]:
+    """Próximo slot livre por plataforma (grade do perfil Zunto) como datetimes aware.
+
+    Cada plataforma recebe o primeiro slot futuro ainda não ocupado por uma
+    publicação agendada (tabela publications, status scheduled /
+    pending_reconciliation). Slots passados ou ocupados são pulados; se todos
+    os slots de hoje estiverem passados ou ocupados, usa o primeiro slot livre
+    dos dias seguintes (até 7 dias à frente). Nunca agenda no passado.
+
+    ``video_id`` é mantido p/ compatibilidade de assinatura; o slot é escolhido
+    pela ocupação da grade, não pelo índice do vídeo. Sem ``db`` não há consulta
+    de ocupação (comportamento p/ o primeiro vídeo do dia).
+
+    Facebook NÃO entra no schedule: a publicação no Facebook é feita pelo Muse
+    via conector (o token do pipeline expirou) e nunca pelo pipeline automático.
+    """
+    from zoneinfo import ZoneInfo
+
+    from viralpanel.scripting.zunto import load_default_zunto_profile
+
+    profile = load_default_zunto_profile()
+    tz = ZoneInfo(profile.cfg.get("timezone", "America/Sao_Paulo"))
+    now_local = (now or datetime.now(timezone.utc)).astimezone(tz)
+    occupied = _occupied_publication_slots(db, tz)
+    schedule: dict[str, datetime] = {}
+    for day_offset in range(SCHEDULE_LOOKAHEAD_DAYS):
+        day = now_local.date() + timedelta(days=day_offset)
+        day_slots = profile.slots_for_day(day)
+        for platform, slots in day_slots.items():
+            if platform in schedule:
+                continue
+            for slot in slots:
+                hour, minute = (int(part) for part in str(slot).split(":"))
+                candidate = datetime(day.year, day.month, day.day, hour, minute, tzinfo=tz)
+                if candidate <= now_local:
+                    continue
+                if (platform, _normalize_slot_instant(candidate, tz)) in occupied:
+                    continue
+                schedule[platform] = candidate
+                break
+        if day_slots and len(schedule) == len(day_slots):
+            break
+    return schedule
 
 
 def build_default_services(
@@ -50,6 +159,8 @@ def build_default_services(
         studio = StudioService(
             voice_synthesizer=MockVoiceSynthesizer(),
             avatar_animator=MockAvatarAnimator(),
+            layout=_resolve_studio_layout(),
+            layout_fallback=_resolve_studio_layout_fallback(),
         )
         if stop_after == "production":
             return (discovery, scripting, studio, None, None)
@@ -78,11 +189,13 @@ def build_default_services(
     scripting = ScriptingService(
         MediaDownloader(),
         WhisperTranscriber(model_size=settings.whisper_model),
-        FallbackScriptWriter(),
+        create_zunto_script_writer(),
     )
     studio = StudioService(
         voice_synthesizer=FallbackVoiceSynthesizer(),
         avatar_animator=AudioReactiveAvatarAnimator(),
+        layout=_resolve_studio_layout(),
+        layout_fallback=_resolve_studio_layout_fallback(),
     )
     if stop_after == "production":
         return (discovery, scripting, studio, None, None)
@@ -274,13 +387,44 @@ def _run_pipeline(
     if approval_status == "approved" and publishing_service:
         run.stage = "publishing"
         db.commit()
+        # Um slot livre por plataforma (grade do perfil Zunto): nunca publicar
+        # tudo junto imediatamente; a ocupação vem das publicações já agendadas.
+        publish_schedule = _resolve_publish_schedule(final_asset.id, db=db)
         publications = publishing_service.publish_asset(
             db=db,
             asset=final_asset,
             script=script,
+            schedule=publish_schedule,
         )
         summary["published_count"] = len(publications)
         summary["published_urls"] = [p.url for p in publications if p.url]
+        summary["scheduled_slots"] = {k: v.isoformat() for k, v in publish_schedule.items()}
+        summary["publication_outcomes"] = [
+            {"platform": p.platform, "status": p.status, "url": p.url}
+            for p in publications
+        ]
+        # TikTok: a Content Posting API não suporta agendamento — um slot futuro
+        # é recusado fail-closed pelo publicador (nada é publicado na hora).
+        # O slot fica registrado em scheduled_slots como horário pretendido p/
+        # dispatch cronometrado no horário ou agendamento manual no TikTok Studio.
+        # Como o publicador recusa ANTES de qualquer chamada de rede, toda falha
+        # do TikTok com slot futuro é essa recusa (nunca uma falha de upload).
+        pending_dispatch = [
+            {
+                "platform": "tiktok",
+                "intended_slot": publish_schedule["tiktok"].isoformat(),
+                "reason": (
+                    "TikTok Content Posting API não suporta agendamento: "
+                    "usar dispatch cronometrado no horário do slot ou TikTok Studio."
+                ),
+            }
+            for outcome in summary["publication_outcomes"]
+            if outcome["platform"] == "tiktok"
+            and outcome["status"] == "failed"
+            and "tiktok" in publish_schedule
+        ]
+        if pending_dispatch:
+            summary["pending_dispatch"] = pending_dispatch
         supervision_service.notifier.notify_stage_completed(
             run.id,
             "publishing",

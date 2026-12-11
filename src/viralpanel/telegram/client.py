@@ -1,7 +1,6 @@
 import json
-import urllib.error
-import urllib.request
-import uuid
+import shutil
+import subprocess
 from abc import ABC, abstractmethod
 from pathlib import Path
 
@@ -40,7 +39,13 @@ class BaseTelegramClient(ABC):
 
 
 class TelegramClient(BaseTelegramClient):
-    """Cliente nativo sobre urllib.request para a Telegram Bot API oficial."""
+    """Cliente sobre curl (subprocess) para a Telegram Bot API oficial.
+
+    O POST via urllib trava nesta VM: o proxy de egresso derruba a conexão
+    após ~60s (RemoteDisconnected), enquanto GET via urllib e POST via curl
+    funcionam. O transporte usa curl, o caminho comprovado aqui — sem ele a
+    preview de aprovação nunca chegaria ao Telegram.
+    """
 
     API_BASE = "https://api.telegram.org/bot{token}/{method}"
 
@@ -70,6 +75,83 @@ class TelegramClient(BaseTelegramClient):
             raise ValueError("TELEGRAM_CHAT_ID ausente.")
         return str(resolved)
 
+    def _curl_base_argv(self, url: str, timeout: int) -> list[str]:
+        return [
+            "curl",
+            "-sS",
+            "--max-time",
+            str(int(timeout)),
+            "-X",
+            "POST",
+            url,
+            "-w",
+            "\n%{http_code}",
+        ]
+
+    def _run_curl(
+        self,
+        argv: list[str],
+        method: str,
+        timeout: int,
+        input_data: bytes | None = None,
+    ) -> dict:
+        """Executa o curl e devolve o JSON da resposta (ou levanta erro claro).
+
+        O token nunca aparece nas mensagens de erro (a URL que o contém não
+        é incluída em nenhuma exceção).
+        """
+        if shutil.which("curl") is None:
+            raise RuntimeError(
+                "curl não encontrado no PATH; o transporte do Telegram precisa de curl."
+            )
+        try:
+            proc = subprocess.run(
+                argv, input=input_data, capture_output=True, timeout=timeout + 10
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(
+                f"Telegram API timeout em {method} após {timeout}s"
+            ) from exc
+        except OSError as exc:
+            raise RuntimeError(
+                f"Telegram API erro ao executar curl em {method}: "
+                f"{self._sanitize_error(str(exc))}"
+            ) from exc
+
+        stderr = (proc.stderr or b"").decode("utf-8", errors="replace").strip()
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"Telegram API erro de rede em {method} "
+                f"(curl exit {proc.returncode}): "
+                f"{self._sanitize_error(stderr or 'sem detalhes')}"
+            )
+
+        text = (proc.stdout or b"").decode("utf-8", errors="replace")
+        body, _, code_str = text.rpartition("\n")
+        try:
+            status = int(code_str.strip())
+        except ValueError:
+            raise RuntimeError(
+                f"Telegram API resposta inválida em {method}: sem código HTTP"
+            ) from None
+        if status >= 400:
+            snippet = body.strip()[:300]
+            raise RuntimeError(
+                f"Telegram API HTTP {status} em {method}: "
+                f"{self._sanitize_error(snippet or 'sem detalhes')}"
+            )
+        try:
+            data = json.loads(body) if body.strip() else {}
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(
+                f"Telegram API resposta inválida em {method}: JSON inválido"
+            ) from exc
+        if not isinstance(data, dict):
+            raise RuntimeError(
+                f"Telegram API resposta inválida em {method}: esperado objeto JSON"
+            )
+        return data
+
     def _post_json(
         self,
         method: str,
@@ -77,24 +159,15 @@ class TelegramClient(BaseTelegramClient):
         request_timeout: int | None = None,
     ) -> dict:
         url = self.API_BASE.format(token=self.bot_token, method=method)
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
         effective_timeout = request_timeout if request_timeout is not None else self.timeout
-        try:
-            with urllib.request.urlopen(req, timeout=effective_timeout) as resp:
-                return json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            raise RuntimeError(
-                f"Telegram API HTTP {exc.code} em {method}: {self._sanitize_error(str(exc.reason))}"
-            ) from None
-        except urllib.error.URLError as exc:
-            raise RuntimeError(
-                f"Telegram API erro de rede em {method}: {self._sanitize_error(str(exc.reason))}"
-            ) from None
+        argv = self._curl_base_argv(url, effective_timeout)
+        argv += ["-H", "Content-Type: application/json", "--data-binary", "@-"]
+        return self._run_curl(
+            argv,
+            method,
+            effective_timeout,
+            input_data=json.dumps(payload).encode("utf-8"),
+        )
 
     def send_message(
         self,
@@ -121,51 +194,20 @@ class TelegramClient(BaseTelegramClient):
         reply_markup: dict | None = None,
     ) -> dict:
         resolved_chat = self._resolve_chat_id(chat_id)
-        boundary = f"----ViralPanelBoundary{uuid.uuid4().hex}"
-        body_parts: list[bytes] = []
-
-        def _add_field(name: str, value: str) -> None:
-            body_parts.append(
-                f"--{boundary}\r\n"
-                f'Content-Disposition: form-data; name="{name}"\r\n\r\n'
-                f"{value}\r\n".encode("utf-8")
-            )
-
-        _add_field("chat_id", resolved_chat)
-        if caption:
-            _add_field("caption", caption)
-        if parse_mode:
-            _add_field("parse_mode", parse_mode)
-        if reply_markup is not None:
-            _add_field("reply_markup", json.dumps(reply_markup))
-
-        file_bytes = Path(video_path).read_bytes()
-        body_parts.append(
-            f"--{boundary}\r\n"
-            f'Content-Disposition: form-data; name="video"; filename="{Path(video_path).name}"\r\n'
-            f"Content-Type: video/mp4\r\n\r\n".encode("utf-8")
-            + file_bytes
-            + f"\r\n--{boundary}--\r\n".encode("utf-8")
-        )
+        if not Path(video_path).exists():
+            raise FileNotFoundError(f"Arquivo de vídeo não encontrado: {video_path}")
 
         url = self.API_BASE.format(token=self.bot_token, method="sendVideo")
-        req = urllib.request.Request(
-            url,
-            data=b"".join(body_parts),
-            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                return json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            raise RuntimeError(
-                f"Telegram API HTTP {exc.code} em sendVideo: {self._sanitize_error(str(exc.reason))}"
-            ) from None
-        except urllib.error.URLError as exc:
-            raise RuntimeError(
-                f"Telegram API erro de rede em sendVideo: {self._sanitize_error(str(exc.reason))}"
-            ) from None
+        argv = self._curl_base_argv(url, self.timeout)
+        argv += ["-F", f"chat_id={resolved_chat}"]
+        if caption:
+            argv += ["-F", f"caption={caption}"]
+        if parse_mode:
+            argv += ["-F", f"parse_mode={parse_mode}"]
+        if reply_markup is not None:
+            argv += ["-F", f"reply_markup={json.dumps(reply_markup)}"]
+        argv += ["-F", f"video=@{Path(video_path)};type=video/mp4"]
+        return self._run_curl(argv, "sendVideo", self.timeout)
 
     def answer_callback_query(self, callback_query_id: str, text: str = "") -> dict:
         return self._post_json(

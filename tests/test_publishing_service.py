@@ -1,6 +1,6 @@
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -82,6 +82,7 @@ class CountingPublisher(BasePublisher):
         self.exc_to_raise = exc_to_raise
         self.custom_result = custom_result
         self.call_count = 0
+        self.calls: list[dict] = []
         self._lock = threading.Lock()
 
     def publish(
@@ -93,6 +94,7 @@ class CountingPublisher(BasePublisher):
         with self._lock:
             self.call_count += 1
             idx = self.call_count
+            self.calls.append({"metadata": metadata, "scheduled_for": scheduled_for})
         if self.delay_seconds > 0:
             time.sleep(self.delay_seconds)
         if self.exc_to_raise is not None:
@@ -579,3 +581,165 @@ def test_publishing_service_facebook_support_idempotency_and_partial_isolation(
         )
         assert second == []
         assert fb_uncertain.call_count == 1
+
+
+# ---------------------------------------------------------------------------
+# Metadados salvos pelo roteirista + agendamento por plataforma (slot)
+# ---------------------------------------------------------------------------
+def _profile_metadata_json() -> dict:
+    return {
+        "topic": "animais",
+        "hook": "Você sabia que uma vaca tem uma melhor amiga?",
+        "facts": [
+            {
+                "n": 1,
+                "text": "Vacas formam laços fortes e escolhem uma melhor amiga no rebanho.",
+                "scene": "[BALÃO: \"Cadê minha amiga?\"]",
+                "source": "Universidade de Northampton",
+            }
+        ],
+        "loop_line": "E tudo começa com uma vaca que só queria a melhor amiga por perto.",
+        "full_narration": "Você sabia que uma vaca tem uma melhor amiga? Vacas formam laços fortes.",
+        "metadata": {
+            "tiktok": {
+                "caption": "Você sabia que as vacas têm melhor amiga?",
+                "hashtags": ["curiosidades", "vocesabia", "fatos"],
+            },
+            "youtube": {
+                "title": "🐄 A vaca tem melhor amiga",
+                "description": "Um fato sobre vacas.",
+                "hashtags": ["#shorts", "#curiosidades"],
+            },
+            "instagram": {
+                "caption": "Você sabia que as vacas têm melhor amiga? Qual te surpreendeu?",
+                "hashtags": ["curiosidades", "vocesabia", "fatos"],
+            },
+        },
+    }
+
+
+def test_publishing_service_uses_saved_profile_metadata(tmp_path):
+    """Os publishers recebem os metadados por plataforma salvos pelo roteirista
+    (script.metadata_json['profile']), não metadados regenerados."""
+    factory, asset_id, script_id = _setup_db_with_asset(tmp_path)
+    with factory() as db:
+        script = db.get(Script, script_id)
+        script.metadata_json = {"profile": _profile_metadata_json()}
+        db.commit()
+
+    tt = CountingPublisher("tiktok")
+    ig = CountingPublisher("instagram")
+    yt = CountingPublisher("youtube")
+    service = PublishingService(
+        publishers={"tiktok": tt, "instagram": ig, "youtube": yt},
+        locker=_make_locker(),
+    )
+
+    with factory() as db:
+        asset = db.get(Asset, asset_id)
+        script = db.get(Script, script_id)
+        pubs = service.publish_asset(db=db, asset=asset, script=script)
+
+    assert len(pubs) == 3
+
+    tt_meta = tt.calls[0]["metadata"]
+    assert tt_meta.title == "Você sabia que uma vaca tem uma melhor amiga?"
+    assert "Você sabia que as vacas têm melhor amiga?" in tt_meta.formatted_caption
+    assert "#curiosidades" in tt_meta.formatted_caption
+    assert tt_meta.hashtags == ["curiosidades", "vocesabia", "fatos"]
+
+    yt_meta = yt.calls[0]["metadata"]
+    assert yt_meta.title == "🐄 A vaca tem melhor amiga"
+    assert yt_meta.description == "Um fato sobre vacas."
+    assert yt_meta.hashtags == ["shorts", "curiosidades"]
+
+    ig_meta = ig.calls[0]["metadata"]
+    assert "Qual te surpreendeu?" in ig_meta.formatted_caption
+    assert ig_meta.hashtags == ["curiosidades", "vocesabia", "fatos"]
+
+
+def test_publishing_service_falls_back_to_generated_metadata(tmp_path):
+    """Sem metadados salvos no script, o gerador é usado (compatibilidade)."""
+    factory, asset_id, script_id = _setup_db_with_asset(tmp_path)
+    tt = CountingPublisher("tiktok")
+    service = PublishingService(
+        publishers={"tiktok": tt},
+        locker=_make_locker(),
+    )
+
+    with factory() as db:
+        asset = db.get(Asset, asset_id)
+        script = db.get(Script, script_id)
+        assert not (script.metadata_json or {}).get("profile")
+        pubs = service.publish_asset(db=db, asset=asset, script=script, platforms=["tiktok"])
+
+    assert len(pubs) == 1
+    assert "Comece hoje" in tt.calls[0]["metadata"].formatted_caption
+
+
+def test_publishing_service_per_platform_schedule(tmp_path):
+    """schedule={plataforma: horário} agenda cada plataforma no seu slot;
+    plataforma sem slot é pulada (nunca publica imediatamente em massa)."""
+    factory, asset_id, script_id = _setup_db_with_asset(tmp_path)
+    tt = CountingPublisher("tiktok")
+    ig = CountingPublisher("instagram")
+    yt = CountingPublisher("youtube")
+    service = PublishingService(
+        publishers={"tiktok": tt, "instagram": ig, "youtube": yt},
+        locker=_make_locker(),
+    )
+
+    t_tiktok = datetime(2026, 12, 12, 7, 30, tzinfo=timezone.utc)
+    t_youtube = datetime(2026, 12, 12, 11, 0, tzinfo=timezone.utc)
+
+    with factory() as db:
+        asset = db.get(Asset, asset_id)
+        script = db.get(Script, script_id)
+        pubs = service.publish_asset(
+            db=db,
+            asset=asset,
+            script=script,
+            schedule={"tiktok": t_tiktok, "youtube": t_youtube},
+        )
+
+    assert {p.platform for p in pubs} == {"tiktok", "youtube"}
+    assert ig.call_count == 0
+    by_platform = {p.platform: p for p in pubs}
+    assert by_platform["tiktok"].status == "scheduled"
+    # SQLite descarta o tzinfo no round-trip (no PostgreSQL ele é preservado).
+    assert by_platform["tiktok"].scheduled_for.replace(tzinfo=None) == t_tiktok.replace(
+        tzinfo=None
+    )
+    assert by_platform["youtube"].status == "scheduled"
+    assert by_platform["youtube"].scheduled_for.replace(tzinfo=None) == t_youtube.replace(
+        tzinfo=None
+    )
+    assert by_platform["tiktok"].published_at is None
+    assert tt.calls[0]["scheduled_for"] == t_tiktok
+    assert yt.calls[0]["scheduled_for"] == t_youtube
+
+
+def test_publishing_service_single_scheduled_for_applies_to_all(tmp_path):
+    """Sem schedule, scheduled_for (único) continua valendo para todas."""
+    factory, asset_id, script_id = _setup_db_with_asset(tmp_path)
+    tt = CountingPublisher("tiktok")
+    yt = CountingPublisher("youtube")
+    service = PublishingService(
+        publishers={"tiktok": tt, "youtube": yt},
+        locker=_make_locker(),
+    )
+
+    when = datetime(2026, 12, 12, 19, 0, tzinfo=timezone.utc)
+    with factory() as db:
+        asset = db.get(Asset, asset_id)
+        script = db.get(Script, script_id)
+        pubs = service.publish_asset(
+            db=db, asset=asset, script=script, scheduled_for=when
+        )
+
+    assert len(pubs) == 2
+    assert all(p.status == "scheduled" for p in pubs)
+    # SQLite descarta o tzinfo no round-trip (no PostgreSQL ele é preservado).
+    assert all(
+        p.scheduled_for.replace(tzinfo=None) == when.replace(tzinfo=None) for p in pubs
+    )

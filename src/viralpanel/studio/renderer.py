@@ -9,13 +9,22 @@ import subprocess
 from typing import TYPE_CHECKING, Literal
 import uuid
 
-from viralpanel.branding import FontResolutionError, SafeZones9x16, resolve_typography_font
+from viralpanel.branding import (
+    FontResolutionError,
+    SafeZones9x16,
+    ZuntoPalette,
+    resolve_typography_font,
+)
 from viralpanel.studio.voice import probe_duration
 
 if TYPE_CHECKING:
     from viralpanel.studio.avatar import AvatarConfig
 
 logger = logging.getLogger(__name__)
+
+# Tamanho do avatar no layout full_avatar: ocupa o centro da tela (y 370–1250),
+# acima da zona de legendas (y 1400–1580, SafeZones9x16).
+FULL_AVATAR_SIZE: int = 880
 
 
 @dataclass(frozen=True)
@@ -37,7 +46,12 @@ class ReactionCompositionSpec:
 
 @dataclass(frozen=True)
 class StudioRenderRequest:
-    """Insumos estruturados para renderização de vídeo reaction."""
+    """Insumos estruturados para renderização de vídeo 9:16.
+
+    layout "reaction": vídeo-fonte no meio da tela + avatar pequeno no canto.
+    layout "full_avatar": nenhum frame do vídeo-fonte entra no vídeo final —
+    fundo preto da marca + avatar grande centralizado + legendas.
+    """
 
     run_id: str | uuid.UUID
     source_video_path: Path
@@ -48,8 +62,11 @@ class StudioRenderRequest:
     voice_duration: float | None = None
     avatar_config: AvatarConfig | None = None
     composition: ReactionCompositionSpec = field(default_factory=ReactionCompositionSpec)
+    layout: str = "reaction"
 
     def __post_init__(self) -> None:
+        if self.layout not in ("reaction", "full_avatar"):
+            raise ValueError(f"Layout de renderização desconhecido: {self.layout!r}")
         for field_name in (
             "source_video_path",
             "avatar_video_path",
@@ -239,8 +256,40 @@ def build_reaction_filter_complex(
     )
 
 
+def build_full_avatar_filter_complex(
+    composition: ReactionCompositionSpec,
+    avatar_size: int,
+    escaped_ass: str,
+    fonts_dir: Path | str | None,
+) -> str:
+    """Grafo de filtros FFmpeg do layout full_avatar.
+
+    Entrada [0:v] é o fundo preto da marca (lavfi color); entrada [1:v] é o vídeo
+    do avatar. Nenhum frame do vídeo-fonte entra na composição — o vídeo final
+    contém apenas o mascote Zunto, as legendas e o fundo da marca.
+    """
+    if fonts_dir is None or not str(fonts_dir).strip():
+        raise FontResolutionError(
+            "O diretório de fontes fonts_dir é obrigatório para renderização e não pode ser omitido."
+        )
+
+    escaped_fontsdir = (
+        str(Path(fonts_dir).resolve()).replace("\\", "/").replace(":", "\\:")
+    )
+    return (
+        f"[0:v]setsar=1[bg];"
+        f"[1:v]scale={avatar_size}:{avatar_size}:force_original_aspect_ratio=decrease:flags=lanczos,format=rgba[avatar];"
+        f"[bg][avatar]overlay=(W-w)/2:(H-h)/2-150:shortest=1:format=yuv420:alpha=straight[composed];"
+        f"[composed]ass='{escaped_ass}':fontsdir='{escaped_fontsdir}'[vout]"
+    )
+
+
 class ReactionVideoRenderer:
-    """Compõe vídeo vertical 9:16 (1080x1920) com vídeo base, avatar em PIP e legendas ASS."""
+    """Compõe vídeo vertical 9:16 (1080x1920) com avatar e legendas ASS.
+
+    Layout "reaction": vídeo base + avatar em PIP. Layout "full_avatar": fundo
+    preto da marca + avatar grande centralizado, sem nenhum frame do vídeo-fonte.
+    """
 
     def __init__(
         self,
@@ -273,38 +322,56 @@ class ReactionVideoRenderer:
 
         composition = request.composition
         resolved_font = resolve_typography_font()
-        has_video = has_video_stream(request.source_video_path)
 
-        if has_video:
-            source_inputs = ["-stream_loop", "-1", "-i", str(request.source_video_path)]
-            source_width, source_height = probe_video_dimensions(request.source_video_path)
-        else:
-            logger.info(
-                "Source %s sem stream de vídeo. Injetando lavfi inline 9:16 diretamente em [0:v].",
-                request.source_video_path,
-            )
-            source_width = composition.target_width
-            source_height = composition.target_height
+        # Escapa o caminho do arquivo ASS para o filtro do FFmpeg
+        escaped_ass = str(request.ass_subtitle_path.resolve()).replace("\\", "/").replace(":", "\\:")
+
+        if request.layout == "full_avatar":
+            # Layout full_avatar (perfil Zunto): o vídeo-fonte NÃO é usado — nem
+            # lido, nem probado. Fundo preto da marca + avatar grande centralizado.
             source_inputs = [
                 "-f",
                 "lavfi",
                 "-i",
-                f"color=c=#0f172a:s={composition.target_width}x{composition.target_height}:r={composition.fps}:d={duration}",
+                f"color=c={ZuntoPalette.DEEP_BLACK}:s={composition.target_width}x{composition.target_height}:r={composition.fps}:d={duration}",
             ]
+            filter_complex = build_full_avatar_filter_complex(
+                composition=composition,
+                avatar_size=FULL_AVATAR_SIZE,
+                escaped_ass=escaped_ass,
+                fonts_dir=resolved_font.fonts_dir,
+            )
+        else:
+            has_video = has_video_stream(request.source_video_path)
 
-        # Escapa o caminho do arquivo ASS para o filtro do FFmpeg
-        escaped_ass = str(request.ass_subtitle_path.resolve()).replace("\\", "/").replace(":", "\\:")
-        avatar_size = request.avatar_config.size if request.avatar_config else self.avatar_size
+            if has_video:
+                source_inputs = ["-stream_loop", "-1", "-i", str(request.source_video_path)]
+                source_width, source_height = probe_video_dimensions(request.source_video_path)
+            else:
+                logger.info(
+                    "Source %s sem stream de vídeo. Injetando lavfi inline 9:16 diretamente em [0:v].",
+                    request.source_video_path,
+                )
+                source_width = composition.target_width
+                source_height = composition.target_height
+                source_inputs = [
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    f"color=c=#0f172a:s={composition.target_width}x{composition.target_height}:r={composition.fps}:d={duration}",
+                ]
 
-        filter_complex = build_reaction_filter_complex(
-            composition=composition,
-            avatar_size=avatar_size,
-            escaped_ass=escaped_ass,
-            source_width=source_width,
-            source_height=source_height,
-            has_video=has_video,
-            fonts_dir=resolved_font.fonts_dir,
-        )
+            avatar_size = request.avatar_config.size if request.avatar_config else self.avatar_size
+
+            filter_complex = build_reaction_filter_complex(
+                composition=composition,
+                avatar_size=avatar_size,
+                escaped_ass=escaped_ass,
+                source_width=source_width,
+                source_height=source_height,
+                has_video=has_video,
+                fonts_dir=resolved_font.fonts_dir,
+            )
 
         cmd = [
             "ffmpeg",
@@ -414,6 +481,7 @@ class ReactionVideoRenderer:
             voice_duration=voice_duration,
             avatar_config=avatar_config,
             composition=composition,
+            layout=kwargs.get("layout", "reaction"),
         )
         return self.render_from_request(request)
 
