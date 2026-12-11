@@ -7,6 +7,7 @@ from fastapi.staticfiles import StaticFiles
 
 from viralpanel.api.routes import router as api_router
 from viralpanel.config import get_settings
+from viralpanel.observability.router import router as observability_router
 
 
 def create_app() -> FastAPI:
@@ -32,6 +33,7 @@ def create_app() -> FastAPI:
 
     # Include REST API routes under /api
     app.include_router(api_router, prefix="/api")
+    app.include_router(observability_router, prefix="/api")
 
     # Static media files serving (videos, audios, previews)
     storage_path = str(settings.storage_dir)
