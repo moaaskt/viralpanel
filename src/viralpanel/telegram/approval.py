@@ -1,10 +1,15 @@
+import html
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
 
 from viralpanel.telegram.client import BaseTelegramClient
 
-SUPPORTED_PLATFORMS: tuple[str, ...] = ("tiktok", "instagram", "youtube")
+SUPPORTED_PLATFORMS: tuple[str, ...] = ("tiktok", "instagram", "facebook", "youtube")
+
+# Limite de texto do Telegram é 4096 caracteres; o preview (fatos + fontes +
+# captions) vai como mensagem separada porque não cabe na legenda do vídeo (1024).
+MAX_PREVIEW_CHARS: int = 4000
 
 
 @dataclass(frozen=True)
@@ -25,6 +30,7 @@ def build_approval_inline_keyboard(run_id: str) -> dict:
             [
                 {"text": "TikTok 🎵", "callback_data": f"approve_platform:tiktok:{run_id}"},
                 {"text": "Instagram 📸", "callback_data": f"approve_platform:instagram:{run_id}"},
+                {"text": "Facebook 📘", "callback_data": f"approve_platform:facebook:{run_id}"},
                 {"text": "YouTube ▶️", "callback_data": f"approve_platform:youtube:{run_id}"},
             ],
             [
@@ -74,7 +80,18 @@ def send_approval_request(
     video_path: Path,
     hook: str = "",
     score: float | None = None,
+    preview: str = "",
 ) -> dict:
+    """Envia o pedido de aprovação: preview com fatos/fontes + vídeo com botões.
+
+    O preview (quando informado) vai como mensagem de texto separada ANTES do
+    vídeo, porque a legenda do vídeo é limitada a 1024 caracteres e os fatos
+    com fontes não caberiam nela. Sem preview, o comportamento é o de antes
+    (só o vídeo com gancho e score).
+    """
+    if preview and preview.strip():
+        # Escapa HTML porque o texto vem do roteiro (conteúdo do LLM).
+        client.send_message(text=html.escape(preview.strip()[:MAX_PREVIEW_CHARS]))
     score_str = f"{score:.1f}" if score is not None else "N/A"
     caption = (
         f"🎥 <b>Preview — Aprovação Supervisionada</b>\n"

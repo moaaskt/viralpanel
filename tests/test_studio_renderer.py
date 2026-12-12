@@ -24,9 +24,11 @@ from viralpanel.studio.avatar import (
     ensure_default_avatar_image,
 )
 from viralpanel.studio.renderer import (
+    FULL_AVATAR_SIZE,
     ReactionCompositionSpec,
     ReactionVideoRenderer,
     StudioRenderRequest,
+    build_full_avatar_filter_complex,
     build_reaction_filter_complex,
     calculate_stage_foreground_dimensions,
     classify_stage_strategy,
@@ -142,16 +144,16 @@ def test_studio_service_renders_vertical_9x16_reaction_video(tmp_path):
         assert captions_path.exists(), "captions.ass deve ser gerado em service.produce"
         ass_content = captions_path.read_text(encoding="utf-8")
 
-        # 1. Validar BorderStyle=3, MarginL=80, MarginR=440, MarginV=365 e cor de fundo &H000A0A0A&
+        # 1. Validar BorderStyle=3, MarginL=40, MarginR=440, MarginV=350 e cor de fundo &H00000000&
         assert "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding" in ass_content
         assert (
-            f",3,16,0,2,{SafeZones9x16.SUBTITLE_MARGIN_LEFT},"
+            f",3,16,0,1,{SafeZones9x16.SUBTITLE_MARGIN_LEFT},"
             f"{SafeZones9x16.SUBTITLE_MARGIN_RIGHT},{SafeZones9x16.SUBTITLE_MARGIN_V},1"
         ) in ass_content, (
-            f"Estilo Default deve conter BorderStyle=3, Outline=16, Alignment=2, MarginL={SafeZones9x16.SUBTITLE_MARGIN_LEFT}, MarginR={SafeZones9x16.SUBTITLE_MARGIN_RIGHT} e MarginV={SafeZones9x16.SUBTITLE_MARGIN_V}"
+            f"Estilo Default deve conter BorderStyle=3, Outline=16, Alignment=1, MarginL={SafeZones9x16.SUBTITLE_MARGIN_LEFT}, MarginR={SafeZones9x16.SUBTITLE_MARGIN_RIGHT} e MarginV={SafeZones9x16.SUBTITLE_MARGIN_V}"
         )
-        deep_black_ass = hex_to_ass_color(ZuntoPalette.DEEP_BLACK)  # &H000A0A0A&
-        assert deep_black_ass in ass_content, f"Cor da caixa opaca {deep_black_ass} deve estar no cabeçalho ASS"
+        box_black_ass = hex_to_ass_color(ZuntoPalette.PURE_BLACK, alpha_hex="00")  # &H00000000&
+        assert box_black_ass in ass_content, f"Cor da caixa preta sólida {box_black_ass} deve estar no cabeçalho ASS"
         assert "Dialogue: 0," in ass_content, "Eventos de diálogo devem estar presentes no arquivo ASS"
 
 
@@ -293,7 +295,7 @@ def test_reaction_renderer_single_ass_layer_and_path_escape(tmp_path, monkeypatc
         "Filtro pad retangular branco (color=white) deve ser completamente removido de filter_complex"
     )
     expected_overlay = (
-        f"overlay=W-w-{SafeZones9x16.AVATAR_MARGIN_RIGHT}:H-h-{SafeZones9x16.AVATAR_MARGIN_BOTTOM}:shortest=1"
+        f"overlay={SafeZones9x16.AVATAR_MARGIN_LEFT}:{SafeZones9x16.AVATAR_MARGIN_TOP}:shortest=1"
     )
     assert expected_overlay in filter_complex_str, (
         f"Overlay do avatar deve estar posicionado na safe zone ({expected_overlay})"
@@ -305,14 +307,14 @@ def test_empirical_reference_frame_ass_rendering(tmp_path):
 
     Metadados & Governança (D-01, SUB-01, Phase 13 Delegation):
     ----------------------------------------------------------
-    - Demonstra que a posição efetiva da caixa opaca (#0A0A0A) depende de:
-      * Alignment = 2 (alinhamento inferior central no padrão ASS)
+    - Demonstra que a posição efetiva da caixa preta sólida (#000000) depende de:
+      * Alignment = 1 (alinhamento inferior esquerdo no padrão ASS)
       * PlayResY = 1920 (espaço de coordenadas vertical)
-      * FontSize = 64px
+      * FontSize = 44px
       * Outline / box_padding = 16px (em BorderStyle=3 funciona como padding da caixa)
-      * MarginV = 365px (distância nominal a partir da base inferior)
-    - Inspeciona empiricamente a presença de pixels da caixa opaca (#0A0A0A) na região segura
-      (Y ≈ 1080px a 1280px) sobre fundo contrastante magenta.
+      * MarginV = 350px (distância nominal a partir da base inferior)
+    - Inspeciona empiricamente a presença de pixels da caixa preta sólida na região
+      (Y ≈ 1466px a 1570px) sobre fundo contrastante magenta.
     - Delegação Formal: A comprovação visual definitiva perante as interfaces dinâmicas dos apps móveis
       (TikTok, Instagram Reels e YouTube Shorts) e variações de hard-subs de vídeos de terceiros
       fica formalmente delegada à inspeção audiovisual da Phase 13.
@@ -332,7 +334,6 @@ def test_empirical_reference_frame_ass_rendering(tmp_path):
         total_duration=3.0,
         output_path=ass_path,
         margin_v=SafeZones9x16.SUBTITLE_MARGIN_V,
-        font_size=64,
         box_padding=16,
         resolved_font=resolved_font,
     )
@@ -374,16 +375,17 @@ def test_empirical_reference_frame_ass_rendering(tmp_path):
     bot_r, bot_g, bot_b = get_pixel_rgb(540, 1700)
     assert bot_r > 200 and bot_g < 30 and bot_b > 200, "Base inferior deve permanecer fundo magenta"
 
-    # 2. Inspecionar empiricamente a presença da caixa opaca ZUNTO! (#0A0A0A) no terço inferior (Y 1400..1580, X 80..656)
+    # 2. Inspecionar empiricamente a presença da caixa preta sólida (#000000) na zona de legendas (Y 1466..1570, X 40..656)
+    # Caixa preta sólida sobre magenta ~= (0, 0, 0)
     dark_box_pixels = 0
     for y in range(SafeZones9x16.SUBTITLE_Y_MIN, SafeZones9x16.SUBTITLE_Y_MAX + 1):
-        for x in range(SafeZones9x16.SUBTITLE_MARGIN_LEFT, 657):
+        for x in range(SafeZones9x16.SUBTITLE_MARGIN_LEFT, 917):
             r, g, b = get_pixel_rgb(x, y)
-            if r <= 25 and g <= 25 and b <= 25:
+            if r <= 40 and g <= 40 and b <= 40:
                 dark_box_pixels += 1
 
     assert dark_box_pixels > 1000, (
-        f"A caixa opaca ZUNTO! (#0A0A0A) deve estar presente na faixa SafeZone Y {SafeZones9x16.SUBTITLE_Y_MIN}-{SafeZones9x16.SUBTITLE_Y_MAX}. Encontrados {dark_box_pixels} pixels."
+        f"A caixa preta sólida (#000000) deve estar presente na faixa SafeZone Y {SafeZones9x16.SUBTITLE_Y_MIN}-{SafeZones9x16.SUBTITLE_Y_MAX}. Encontrados {dark_box_pixels} pixels."
     )
 
 
@@ -468,13 +470,13 @@ def test_avatar_reaction_overlay_pixel_transparency_and_no_white_box(tmp_path):
         idx = (y * 1080 + x) * 3
         return raw_bytes[idx], raw_bytes[idx + 1], raw_bytes[idx + 2]
 
-    # Amostragem no quadrante calibrado do avatar (X in [680, 940], Y in [1360, 1620], size=260):
-    box_x0 = SafeZones9x16.WIDTH - SafeZones9x16.AVATAR_SIZE - SafeZones9x16.AVATAR_MARGIN_RIGHT  # 680
-    box_y0 = SafeZones9x16.HEIGHT - SafeZones9x16.AVATAR_SIZE - SafeZones9x16.AVATAR_MARGIN_BOTTOM  # 1360
+    # Amostragem no quadrante calibrado do avatar (X in [678, 940], Y in [1361, 1623], size=262):
+    box_x0 = SafeZones9x16.AVATAR_MARGIN_LEFT  # 678
+    box_y0 = SafeZones9x16.AVATAR_MARGIN_TOP  # 1361
     box_x1 = box_x0 + SafeZones9x16.AVATAR_SIZE  # 940
-    box_y1 = box_y0 + SafeZones9x16.AVATAR_SIZE  # 1620
-    cx = box_x0 + SafeZones9x16.AVATAR_SIZE // 2  # 810
-    cy = box_y0 + SafeZones9x16.AVATAR_SIZE // 2  # 1490
+    box_y1 = box_y0 + SafeZones9x16.AVATAR_SIZE  # 1623
+    cx = box_x0 + SafeZones9x16.AVATAR_SIZE // 2  # 809
+    cy = box_y0 + SafeZones9x16.AVATAR_SIZE // 2  # 1492
 
     # a) Canto superior esquerdo do bounding box do avatar: DEVE ser magenta puro
     r, g, b = get_pixel_rgb(box_x0 + 10, box_y0 + 10)
@@ -497,7 +499,7 @@ def test_avatar_reaction_overlay_pixel_transparency_and_no_white_box(tmp_path):
         f"Ponto ({box_x0}, {box_y0}) deve ser fundo magenta devido à transparência dos cantos. Obtido: RGB({r}, {g}, {b})"
     )
 
-    # d) Continuidade do anel circular ZUNTO! (#FACC15): amostragem em 4 pontos cardeais
+    # d) Continuidade do anel circular (#FFD400): amostragem em 4 pontos cardeais
     border_samples = [
         (cx, box_y0 + 2, "topo"),
         (cx, box_y1 - 3, "base"),
@@ -507,7 +509,7 @@ def test_avatar_reaction_overlay_pixel_transparency_and_no_white_box(tmp_path):
     for x, y, desc in border_samples:
         br, bg, bb = get_pixel_rgb(x, y)
         assert br > 210 and bg > 170 and bb < 70, (
-            f"Anel amarelo ZUNTO! (#FACC15) no {desc} ({x}, {y}) deve ter amarelo contínuo. Obtido: RGB({br}, {bg}, {bb})"
+            f"Anel amarelo (#FFD400) no {desc} ({x}, {y}) deve ter amarelo contínuo. Obtido: RGB({br}, {bg}, {bb})"
         )
 
     # e) Centro do avatar: NÃO deve ser magenta puro (exibe a figura do avatar)
@@ -656,7 +658,7 @@ def test_reaction_renderer_output_specs_and_encoding_flags(tmp_path, monkeypatch
 
 
 def test_karaoke_subtitles_rendered_pixel_inspection(tmp_path: Path):
-    """Renderiza clipe com FFmpeg libass e comprova deslocamento de amarelo, pausa em branco e caixa opaca contínua."""
+    """Renderiza clipe com FFmpeg libass e comprova deslocamento de amarelo (palavra ativa), pausa em branco (base) e caixa preta sólida contínua."""
     if shutil.which("ffmpeg") is None:
         pytest.skip("FFmpeg não disponível para inspeção visual de legendas")
 
@@ -721,20 +723,23 @@ def test_karaoke_subtitles_rendered_pixel_inspection(tmp_path: Path):
         raw_bytes = raw_path.read_bytes()
         assert len(raw_bytes) == 1080 * 1920 * 3
 
+        white_xs: list[int] = []
         yellow_xs: list[int] = []
-        white_count = 0
+        yellow_count = 0
         dark_box_count = 0
-        # Região Safe Zone calibrada das legendas no terço inferior (Y ~ 1400..1580, X ~ 80..656)
+        # Região Safe Zone calibrada das legendas (Y ~ 1466..1570, X ~ 40..656)
         for y in range(SafeZones9x16.SUBTITLE_Y_MIN, SafeZones9x16.SUBTITLE_Y_MAX + 1):
             for x in range(SafeZones9x16.SUBTITLE_MARGIN_LEFT, 657):
                 idx = (y * 1080 + x) * 3
                 r, g, b = raw_bytes[idx], raw_bytes[idx + 1], raw_bytes[idx + 2]
-                if r <= 25 and g <= 25 and b <= 25:
+                # Caixa preta sólida sobre magenta ~= (0, 0, 0); H.264 desloca alguns pontos
+                if r <= 40 and g <= 40 and b <= 40:
                     dark_box_count += 1
                 elif r > 180 and g > 140 and b < 90 and (r - b) > 100:
+                    yellow_count += 1
                     yellow_xs.append(x)
                 elif r > 190 and g > 190 and b > 190:
-                    white_count += 1
+                    white_xs.append(x)
 
         # Agrupa coordenadas X de pixels amarelos separadas por mais de 35px para checar exclusividade de 1 palavra
         clusters = 0
@@ -746,10 +751,12 @@ def test_karaoke_subtitles_rendered_pixel_inspection(tmp_path: Path):
                     clusters += 1
 
         return {
-            "yellow_count": len(yellow_xs),
+            "white_count": len(white_xs),
+            "white_cx": (sum(white_xs) / len(white_xs)) if white_xs else None,
+            "white_clusters": 0,
+            "yellow_count": yellow_count,
             "yellow_cx": (sum(yellow_xs) / len(yellow_xs)) if yellow_xs else None,
             "yellow_clusters": clusters,
-            "white_count": white_count,
             "dark_box_count": dark_box_count,
         }
 
@@ -760,7 +767,7 @@ def test_karaoke_subtitles_rendered_pixel_inspection(tmp_path: Path):
 
     for label, stats in [("t=0.3s", f_word1), ("t=0.8s", f_word2), ("t=1.2s(pausa)", f_pause), ("t=1.6s", f_word3)]:
         assert stats["dark_box_count"] > 1000, f"Caixa preta ausente/instável em {label}: {stats}"
-        assert stats["white_count"] > 100, f"Texto branco ausente em {label}: {stats}"
+        assert stats["white_count"] > 100, f"Texto base branco ausente em {label}: {stats}"
 
     for label, stats in [("Você", f_word1), ("não", f_word2), ("sabia.", f_word3)]:
         assert stats["yellow_count"] > 40, f"Palavra ativa '{label}' sem destaque amarelo: {stats}"
@@ -990,17 +997,21 @@ def test_build_reaction_filter_complex_lavfi(tmp_path):
     assert "split=2" not in fc
     assert "boxblur=" not in fc
     assert "[0:v]setsar=1[bg]" in fc
-    assert "[bg][pip]overlay=W-w-140:H-h-300" in fc
+    assert "[bg][pip]overlay=678:1361" in fc
     assert ":fontsdir='" in fc
 
 
 def test_reaction_renderer_renders_cinematic_backdrop_e2e(tmp_path):
-    """Renderiza clipe 16:9 real de 2s comprovando 1080x1920, A/V válidos e 100% da largura sem crop."""
+    """Renderiza clipe 16:9 real de 8s comprovando 1080x1920, A/V válidos e que o
+    enquadramento (zoom ~1.11x + pan a cada 3.5s) preserva as bordas do foreground:
+    no centro do ciclo (t=4s, pan central) vermelho à esquerda e azul à direita
+    seguem visíveis — o zoom corta ~10% nas bordas por instante, sem destruir o conteúdo."""
     if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
         pytest.skip("FFmpeg/ffprobe não disponíveis")
 
     # Cria vídeo 16:9 (1280x720) com faixa lateral esquerda vermelha, centro verde e faixa direita azul
-    # Se houvesse crop central destrutivo 9:16 (405x720), as laterais vermelha e azul desapareceriam!
+    # Com o enquadramento antigo (sem zoom) as laterais nunca sumiam; com o zoom ~1.11x elas
+    # perdem ~54px por lado no pan central, mas os pontos amostrados (X=20 e X=1060) seguem dentro.
     source_16x9 = tmp_path / "source_16x9.mp4"
     subprocess.run(
         [
@@ -1009,7 +1020,7 @@ def test_reaction_renderer_renders_cinematic_backdrop_e2e(tmp_path):
             "-f",
             "lavfi",
             "-i",
-            "color=c=green:s=1280x720:r=24:d=2.0",
+            "color=c=green:s=1280x720:r=24:d=8.0",
             "-vf",
             "drawbox=x=0:y=0:w=120:h=720:color=red:t=fill,drawbox=x=1160:y=0:w=120:h=720:color=blue:t=fill",
             "-c:v",
@@ -1024,7 +1035,7 @@ def test_reaction_renderer_renders_cinematic_backdrop_e2e(tmp_path):
     )
 
     voice_path = tmp_path / "voice.wav"
-    MockVoiceSynthesizer(min_duration=2.0, max_duration=2.0).synthesize(
+    MockVoiceSynthesizer(min_duration=8.0, max_duration=8.0).synthesize(
         "Você não sabia. Agora sabe.", voice_path
     )
 
@@ -1039,7 +1050,7 @@ def test_reaction_renderer_renders_cinematic_backdrop_e2e(tmp_path):
     generate_subtitles(
         SubtitleJobConfig(
             script_text="Você não sabia. Agora sabe.",
-            total_duration=2.0,
+            total_duration=8.0,
             output_path=ass_path,
             resolved_font=resolve_typography_font(),
         )
@@ -1053,12 +1064,12 @@ def test_reaction_renderer_renders_cinematic_backdrop_e2e(tmp_path):
         voice_audio_path=voice_path,
         ass_subtitle_path=ass_path,
         output_path=output_mp4,
-        voice_duration=2.0,
+        voice_duration=8.0,
     )
 
     out_path, dur = ReactionVideoRenderer().render_from_request(req)
     assert out_path == output_mp4 and output_mp4.exists()
-    assert dur >= 1.8
+    assert dur >= 7.8
 
     import json
     probe = subprocess.run(
@@ -1083,15 +1094,16 @@ def test_reaction_renderer_renders_cinematic_backdrop_e2e(tmp_path):
     assert (video_streams[0]["width"], video_streams[0]["height"]) == (1080, 1920)
     assert video_streams[0].get("sample_aspect_ratio") == "1:1"
 
-    # Verifica em frame bruto que as bordas extremas do foreground 16:9 (Y=240..847 -> centro Y=540)
-    # preservam vermelho à esquerda (X=20) e azul à direita (X=1060), provando 0% crop horizontal!
+    # Verifica em frame bruto (t=4.0s, pan central do ciclo de enquadramento) que as
+    # bordas extremas do foreground 16:9 (Y=240..847 -> centro Y=540) preservam
+    # vermelho à esquerda (X=20) e azul à direita (X=1060) apesar do zoom ~1.11x.
     raw_path = tmp_path / "e2e_frame.rgb"
     subprocess.run(
         [
             "ffmpeg",
             "-y",
             "-ss",
-            "0.5",
+            "4.0",
             "-i",
             str(output_mp4),
             "-vframes",
@@ -1119,7 +1131,432 @@ def test_reaction_renderer_renders_cinematic_backdrop_e2e(tmp_path):
     assert right_b > 180 and right_r < 60, f"Borda direita do 16:9 foi cortada! RGB={right_r, right_g, right_b}"
 
 
+def test_build_reaction_filter_complex_applies_framing_cycle(tmp_path):
+    """Regra 4: o palco passa por crop+scale (zoom ~1.11x, pan esquerda/centro/direita
+    a cada 3.5s) antes do PIP e das legendas, nas três estratégias com vídeo."""
+    for source_w, source_h in [(1280, 720), (720, 720), (720, 1280)]:
+        spec = ReactionCompositionSpec()
+        fc = build_reaction_filter_complex(spec, 260, "sub.ass", source_w, source_h, True, tmp_path)
+        assert "crop=w='trunc(iw*0.9/2)*2'" in fc, f"crop de enquadramento ausente p/ {source_w}x{source_h}"
+        assert "mod(floor(t/3.5),3)" in fc, f"ciclo de pan ausente p/ {source_w}x{source_h}"
+        assert "[framed]" in fc
+        assert "[framed][pip]overlay=678:1361" in fc
+        assert "[stage][pip]" not in fc and "[bg][pip]" not in fc
+
+
+def test_reaction_framing_changes_between_pan_positions(tmp_path):
+    """Regra 4 (empírico): frames em t=1s (pan esquerda) e t=5s (pan central) diferem
+    na faixa do foreground, enquanto frames dentro do mesmo pan (t=1s vs t=2s) são
+    praticamente idênticos — o enquadramento muda a cada 3.5s, não a cada frame."""
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("FFmpeg não disponível")
+
+    source_16x9 = tmp_path / "source_16x9.mp4"
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-f", "lavfi",
+            "-i", "color=c=green:s=1280x720:r=24:d=8.0",
+            "-vf", "drawbox=x=0:y=0:w=120:h=720:color=red:t=fill,drawbox=x=1160:y=0:w=120:h=720:color=blue:t=fill",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", str(source_16x9),
+        ],
+        check=True, capture_output=True, timeout=60,
+    )
+    voice_path = tmp_path / "voice.wav"
+    MockVoiceSynthesizer(min_duration=8.0, max_duration=8.0).synthesize(
+        "Você não sabia. Agora sabe.", voice_path
+    )
+    img_path = tmp_path / "avatar_src.png"
+    ensure_default_avatar_image(img_path)
+    avatar_path = tmp_path / "avatar.mp4"
+    AudioReactiveAvatarAnimator(default_avatar_image=img_path).generate_avatar_video(
+        voice_path, avatar_path
+    )
+    ass_path = tmp_path / "subs.ass"
+    generate_subtitles(
+        SubtitleJobConfig(
+            script_text="Você não sabia. Agora sabe.",
+            total_duration=8.0,
+            output_path=ass_path,
+            resolved_font=resolve_typography_font(),
+        )
+    )
+    output_mp4 = tmp_path / "framing_output.mp4"
+    ReactionVideoRenderer().render_from_request(
+        StudioRenderRequest(
+            run_id="run-framing-e2e",
+            source_video_path=source_16x9,
+            avatar_video_path=avatar_path,
+            voice_audio_path=voice_path,
+            ass_subtitle_path=ass_path,
+            output_path=output_mp4,
+            voice_duration=8.0,
+        )
+    )
+    assert output_mp4.exists()
+
+    def extract_frame(t: float) -> bytes:
+        raw_path = tmp_path / f"frame_{t}.rgb"
+        subprocess.run(
+            ["ffmpeg", "-y", "-ss", str(t), "-i", str(output_mp4),
+             "-vframes", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", str(raw_path)],
+            check=True, capture_output=True,
+        )
+        return raw_path.read_bytes()
+
+    def band_diff(raw_a: bytes, raw_b: bytes) -> float:
+        # Faixa do foreground (y 520..580, x 40..160): acima do PIP (y 1361..1623),
+        # acima das legendas (y>=1466) — só o palco muda com o pan.
+        total = 0
+        count = 0
+        for y in range(520, 581, 4):
+            for x in range(40, 161, 4):
+                idx = (y * 1080 + x) * 3
+                for c in range(3):
+                    total += abs(raw_a[idx + c] - raw_b[idx + c])
+                    count += 1
+        return total / max(count, 1)
+
+    frame_1s = extract_frame(1.0)
+    frame_2s = extract_frame(2.0)
+    frame_5s = extract_frame(5.0)
+    d_same = band_diff(frame_1s, frame_2s)
+    d_cross = band_diff(frame_1s, frame_5s)
+    assert d_cross > 20, f"Enquadramento não mudou entre pans: diff média={d_cross:.2f}"
+    assert d_same < 5, f"Frames dentro do mesmo pan divergiram: diff média={d_same:.2f}"
 
 
 
 
+
+
+
+
+# =============================================================================
+# Layout full_avatar (perfil Zunto): nenhum frame do vídeo-fonte no vídeo final
+# =============================================================================
+
+def test_render_request_rejects_unknown_layout(tmp_path):
+    with pytest.raises(ValueError, match="Layout de renderização desconhecido"):
+        StudioRenderRequest(
+            run_id="run-x",
+            source_video_path=tmp_path / "source.mp4",
+            avatar_video_path=tmp_path / "avatar.mp4",
+            voice_audio_path=tmp_path / "narration.wav",
+            ass_subtitle_path=tmp_path / "subs.ass",
+            output_path=tmp_path / "out.mp4",
+            layout="side_by_side",
+        )
+
+
+def test_build_full_avatar_filter_complex_has_no_source_video(tmp_path):
+    filt = build_full_avatar_filter_complex(
+        composition=ReactionCompositionSpec(),
+        avatar_size=FULL_AVATAR_SIZE,
+        escaped_ass="subs.ass",
+        fonts_dir=tmp_path,
+    )
+    assert f"scale={FULL_AVATAR_SIZE}:{FULL_AVATAR_SIZE}" in filt
+    assert "overlay=(W-w)/2:(H-h)/2-180" in filt
+    assert "ass='subs.ass'" in filt
+    assert "boxblur" not in filt
+    assert "split" not in filt
+
+
+def test_full_avatar_render_ignores_missing_source_video(tmp_path):
+    audio_path, _ = MockVoiceSynthesizer(min_duration=1.5, max_duration=3.0).synthesize(
+        "Uma vaca tem uma melhor amiga e produz menos leite longe dela.",
+        tmp_path / "narration.wav",
+    )
+    avatar_path, _ = MockAvatarAnimator(width=240, height=240).generate_avatar_video(
+        audio_path, tmp_path / "avatar.mp4"
+    )
+    cues = build_cues_from_script(
+        "Uma vaca tem uma melhor amiga.",
+        total_duration=2.0,
+        max_words_per_cue=4,
+    )
+    ass_file = write_ass_subtitles(cues, tmp_path / "subs.ass")
+
+    request = StudioRenderRequest(
+        run_id="run-full-avatar",
+        source_video_path=tmp_path / "nao-existe.mp4",
+        avatar_video_path=avatar_path,
+        voice_audio_path=audio_path,
+        ass_subtitle_path=ass_file,
+        output_path=tmp_path / "final_full_avatar.mp4",
+        voice_duration=2.0,
+        layout="full_avatar",
+    )
+    out, dur = ReactionVideoRenderer().render_from_request(request)
+
+    assert out.exists()
+    assert dur >= 1.4
+    width, height = probe_video_dimensions(out)
+    assert (width, height) == (1080, 1920)
+
+
+def test_full_avatar_render_command_has_no_source_input(tmp_path, monkeypatch):
+    captured_commands: list = []
+    original_run = subprocess.run
+
+    def mock_run(cmd, *args, **kwargs):
+        captured_commands.append(cmd)
+        if cmd[0] == "ffprobe":
+            return subprocess.CompletedProcess(args=cmd, returncode=0, stdout='{"streams":[{"width":1080,"height":1920}]}', stderr="")
+        out_file = Path(cmd[-1])
+        out_file.parent.mkdir(parents=True, exist_ok=True)
+        out_file.write_bytes(b"MOCKRENDER")
+        return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", mock_run)
+    monkeypatch.setattr(shutil, "which", lambda x: "/usr/bin/" + x)
+    monkeypatch.setattr("viralpanel.studio.renderer.probe_duration", lambda p: 3.0)
+
+    source_vid = tmp_path / "source.mp4"
+    source_vid.write_bytes(b"DUMMY_SOURCE")
+    request = StudioRenderRequest(
+        run_id="run-full-avatar-cmd",
+        source_video_path=source_vid,
+        avatar_video_path=tmp_path / "avatar.mp4",
+        voice_audio_path=tmp_path / "audio.wav",
+        ass_subtitle_path=tmp_path / "subs.ass",
+        output_path=tmp_path / "output.mp4",
+        voice_duration=3.0,
+        layout="full_avatar",
+    )
+    out, dur = ReactionVideoRenderer().render_from_request(request)
+    assert out == tmp_path / "output.mp4"
+
+    ffmpeg_cmds = [c for c in captured_commands if c[0] == "ffmpeg" and "-filter_complex" in c]
+    assert len(ffmpeg_cmds) == 1
+    cmd_text = " ".join(ffmpeg_cmds[0])
+    assert "source.mp4" not in cmd_text
+    assert "color=c=#0A0A0A" in cmd_text
+
+
+def test_studio_service_produce_passes_full_avatar_layout(tmp_path):
+    eng = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(eng)
+    factory = sessionmaker(bind=eng, expire_on_commit=False)
+
+    received_requests: list[StudioRenderRequest] = []
+
+    class SpyRenderer:
+        def render_from_request(self, request: StudioRenderRequest) -> tuple[Path, float]:
+            received_requests.append(request)
+            request.output_path.parent.mkdir(parents=True, exist_ok=True)
+            request.output_path.write_bytes(b"SPY_OUTPUT_VIDEO")
+            return request.output_path, 3.5
+
+    service = StudioService(
+        voice_synthesizer=MockVoiceSynthesizer(min_duration=2.0, max_duration=2.0),
+        avatar_animator=MockAvatarAnimator(width=240, height=240),
+        renderer=SpyRenderer(),  # type: ignore
+        storage=StorageManager(tmp_path),
+        layout="full_avatar",
+    )
+
+    with factory() as db:
+        src = SourceVideo(url="https://www.tiktok.com/@creator/video/102", author="creator", score=90.0)
+        db.add(src)
+        db.flush()
+        script = Script(
+            source_video_id=src.id,
+            hook="Hook de teste",
+            script_text="Texto do script de teste para validar o layout full_avatar.",
+            version=1,
+        )
+        db.add(script)
+        db.commit()
+
+        final_asset = service.produce(db=db, run_id="run-spy-full-avatar", script=script)
+
+        assert len(received_requests) == 1
+        assert received_requests[0].layout == "full_avatar"
+        assert final_asset.asset_type == "final_video"
+
+
+# ---------------------------------------------------------------------------
+# Layout fallback: reaction (referência) com full_avatar só quando não há cenas
+# ---------------------------------------------------------------------------
+def _make_spy_service(tmp_path, **service_kwargs):
+    received_requests: list[StudioRenderRequest] = []
+
+    class SpyRenderer:
+        def render_from_request(self, request: StudioRenderRequest) -> tuple[Path, float]:
+            received_requests.append(request)
+            request.output_path.parent.mkdir(parents=True, exist_ok=True)
+            request.output_path.write_bytes(b"SPY_OUTPUT_VIDEO")
+            return request.output_path, 3.5
+
+    service = StudioService(
+        voice_synthesizer=MockVoiceSynthesizer(min_duration=2.0, max_duration=2.0),
+        avatar_animator=MockAvatarAnimator(width=240, height=240),
+        renderer=SpyRenderer(),  # type: ignore
+        storage=StorageManager(tmp_path),
+        **service_kwargs,
+    )
+    return service, received_requests
+
+
+def _setup_script_db(tmp_path):
+    eng = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(eng)
+    factory = sessionmaker(bind=eng, expire_on_commit=False)
+    with factory() as db:
+        src = SourceVideo(url="https://www.tiktok.com/@creator/video/103", author="creator", score=90.0)
+        db.add(src)
+        db.flush()
+        script = Script(
+            source_video_id=src.id,
+            hook="Hook de teste",
+            script_text="Texto do script de teste para validar o fallback de layout.",
+            version=1,
+        )
+        db.add(script)
+        db.commit()
+        return factory, script.id
+
+
+def test_studio_service_produce_falls_back_to_full_avatar_without_source_video(tmp_path):
+    """Sem vídeo-fonte real e com fallback configurado, produce usa full_avatar."""
+    service, received_requests = _make_spy_service(
+        tmp_path, layout="reaction", layout_fallback="full_avatar"
+    )
+    factory, script_id = _setup_script_db(tmp_path)
+
+    with factory() as db:
+        script = db.get(Script, script_id)
+        final_asset = service.produce(db=db, run_id="run-fallback", script=script)
+
+    assert len(received_requests) == 1
+    assert received_requests[0].layout == "full_avatar"
+    assert final_asset.asset_type == "final_video"
+
+
+def test_studio_service_produce_keeps_reaction_with_real_source_video(tmp_path):
+    """Com vídeo-fonte real no run, produce mantém o layout reaction."""
+    run_id = "run-with-source"
+    source_dir = tmp_path / "runs" / run_id / "source"
+    source_dir.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=#334155:s=360x640:r=24:d=2",
+            "-f", "lavfi", "-i", "sine=frequency=220:duration=2",
+            "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+            str(source_dir / "source.mp4"),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=60,
+    )
+
+    service, received_requests = _make_spy_service(
+        tmp_path, layout="reaction", layout_fallback="full_avatar"
+    )
+    factory, script_id = _setup_script_db(tmp_path)
+
+    with factory() as db:
+        script = db.get(Script, script_id)
+        service.produce(db=db, run_id=run_id, script=script)
+
+    assert len(received_requests) == 1
+    assert received_requests[0].layout == "reaction"
+    assert received_requests[0].source_video_path.name == "source.mp4"
+
+
+def test_studio_service_produce_without_fallback_keeps_reaction_placeholder(tmp_path):
+    """Sem fallback configurado, o comportamento antigo é mantido: reaction com
+    vídeo-fonte placeholder gerado."""
+    service, received_requests = _make_spy_service(tmp_path, layout="reaction")
+    factory, script_id = _setup_script_db(tmp_path)
+
+    with factory() as db:
+        script = db.get(Script, script_id)
+        service.produce(db=db, run_id="run-no-fallback", script=script)
+
+    assert len(received_requests) == 1
+    assert received_requests[0].layout == "reaction"
+
+
+def test_studio_service_produce_passes_hook_and_cta_to_render_request(tmp_path):
+    """Padrão v8 da abelha: produce NÃO repassa gancho (script.hook) nem CTA
+    (metadata cta) ao render — sem overlay de gancho/CTA no topo; gancho e CTA
+    vivem na legenda. O overlay continua disponível via render explícito."""
+    eng = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(eng)
+    factory = sessionmaker(bind=eng, expire_on_commit=False)
+
+    received_requests: list[StudioRenderRequest] = []
+
+    class SpyRenderer:
+        def render_from_request(self, request: StudioRenderRequest) -> tuple[Path, float]:
+            received_requests.append(request)
+            request.output_path.parent.mkdir(parents=True, exist_ok=True)
+            request.output_path.write_bytes(b"SPY_OUTPUT_VIDEO")
+            return request.output_path, 3.5
+
+    service = StudioService(
+        voice_synthesizer=MockVoiceSynthesizer(min_duration=2.0, max_duration=2.0),
+        avatar_animator=MockAvatarAnimator(width=240, height=240),
+        renderer=SpyRenderer(),  # type: ignore
+        storage=StorageManager(tmp_path),
+    )
+
+    with factory() as db:
+        src = SourceVideo(url="https://www.tiktok.com/@creator/video/102", author="creator", score=90.0)
+        db.add(src)
+        db.flush()
+        script = Script(
+            source_video_id=src.id,
+            hook="Você sabia que abelhas reconhecem rostos?",
+            script_text="Você sabia que abelhas reconhecem rostos? E você, reconheceria a mesma abelha?",
+            metadata_json={"cta": "E você, reconheceria a mesma abelha?"},
+            version=1,
+        )
+        db.add(script)
+        db.commit()
+
+        service.produce(db=db, run_id="run-spy-hook-cta", script=script)
+
+        assert len(received_requests) == 1
+        req = received_requests[0]
+        assert req.hook_text is None
+        assert req.cta_text is None
+
+
+def test_render_request_with_hook_and_cta_renders_successfully(tmp_path):
+    """Regra Coragem: render real com gancho/CTA completa e não deixa ASS temporário para trás."""
+    eng = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(eng)
+    factory = sessionmaker(bind=eng, expire_on_commit=False)
+
+    service = StudioService(
+        voice_synthesizer=MockVoiceSynthesizer(min_duration=2.0, max_duration=3.0),
+        avatar_animator=MockAvatarAnimator(width=240, height=240),
+        storage=StorageManager(tmp_path),
+    )
+
+    with factory() as db:
+        src = SourceVideo(url="https://www.tiktok.com/@creator/video/103", author="creator", score=95.0)
+        db.add(src)
+        db.flush()
+        script = Script(
+            source_video_id=src.id,
+            hook="Você sabia que abelhas reconhecem rostos?",
+            script_text="Você sabia que abelhas reconhecem rostos? Cientistas provaram. E você, reconheceria a mesma abelha?",
+            metadata_json={"cta": "E você, reconheceria a mesma abelha?"},
+            version=1,
+        )
+        db.add(script)
+        db.commit()
+
+        final_asset = service.produce(db=db, run_id="run-hook-cta", script=script)
+        assert final_asset.asset_type == "final_video"
+        assert final_asset.duration_seconds and final_asset.duration_seconds >= 1.4
+        out_path = tmp_path / "runs" / "run-hook-cta" / "assets" / "final_reaction_9x16.mp4"
+        assert out_path.exists()
+        width, height = probe_video_dimensions(out_path)
+        assert (width, height) == (1080, 1920)
+        leftovers = list((tmp_path / "runs" / "run-hook-cta" / "assets").glob(".overlay-*.ass"))
+        assert leftovers == []

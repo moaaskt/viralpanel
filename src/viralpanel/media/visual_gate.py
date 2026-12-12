@@ -24,8 +24,8 @@ class VisualGateTechnicalError(RuntimeError):
 class VisualQualityConfig:
     max_samples: int = 12
     min_confidence: float = 0.6
-    subtitle_region_y_min: float = 0.35
-    subtitle_region_y_max: float = 0.88
+    subtitle_region_y_min: float = 0.05
+    subtitle_region_y_max: float = 0.95
     subtitle_min_frame_ratio: float = 0.35
     watermark_min_frame_ratio: float = 0.65
     watermark_regex: str = r"@\w+|tiktok"

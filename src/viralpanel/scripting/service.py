@@ -47,15 +47,31 @@ class ScriptingService:
             video, audio = self.downloader.fetch(run_id, source.url)
             gate_result = self.visual_gate.evaluate(video)
             if gate_result.error:
-                raise VisualGateTechnicalError(gate_result.error)
-            if not gate_result.approved:
-                reason = gate_result.reason or "visual_quality_rejected"
+                # Erro técnico do portão (ex.: OCR indisponível): fail-closed,
+                # mas registra o motivo no candidato para auditoria antes de subir.
+                # Status/lease ficam como estão: o candidato pode ser retomado
+                # após expirar o lease, com o motivo já registrado.
+                reason = gate_result.reason or "visual_gate_error"
                 existing_metrics = dict(source.metrics) if isinstance(source.metrics, dict) else {}
                 existing_metrics["visual_quality_gate"] = {
                     "checked_at": gate_result.checked_at,
                     "reason": reason,
+                    "error": gate_result.error,
                     "metrics": gate_result.metrics,
                 }
+                fenced_update_source_in_tx(db, source, expected_token, metrics=existing_metrics)
+                db.commit()
+                raise VisualGateTechnicalError(gate_result.error)
+            existing_metrics = dict(source.metrics) if isinstance(source.metrics, dict) else {}
+            existing_metrics["visual_quality_gate"] = {
+                "approved": gate_result.approved,
+                "checked_at": gate_result.checked_at,
+                "reason": gate_result.reason,
+                "metrics": gate_result.metrics,
+            }
+            if not gate_result.approved:
+                reason = gate_result.reason or "visual_quality_rejected"
+                existing_metrics["visual_quality_gate"]["reason"] = reason
                 fenced_update_source_in_tx(
                     db,
                     source,
@@ -70,6 +86,14 @@ class ScriptingService:
                 if cleanup_report["errors"]:
                     logger.warning("Partial media cleanup errors for %s: %s", source.url, cleanup_report["errors"])
                 raise SourceVisualQualityError(reason)
+
+            fenced_update_source_in_tx(
+                db,
+                source,
+                expected_token,
+                metrics=existing_metrics,
+            )
+            db.commit()
 
             transcription = self.transcriber.transcribe(audio)
 
@@ -113,6 +137,8 @@ class ScriptingService:
                 "closing_thought": generated.closing_thought,
                 "cta": generated.cta,
             }
+            if getattr(generated, "profile_data", None):
+                metadata_json["profile"] = generated.profile_data
             script = Script(
                 source_video_id=source.id,
                 transcription=transcription.model_dump_json(),

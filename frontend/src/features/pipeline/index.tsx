@@ -14,10 +14,13 @@ import {
   Check,
   Terminal,
   FileCode,
+  RefreshCw,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { ViralHeader } from '@/components/layout/viral-header'
 import { Main } from '@/components/layout/main'
+import { RetryConfirmDialog } from '@/components/retry-confirm-dialog'
+import { useRetryAction } from '@/hooks/use-retry-action'
 import {
   Card,
   CardContent,
@@ -43,8 +46,19 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { ServerPagination } from '@/components/data-table/server-pagination'
+import { SortableHead } from '@/components/data-table/sortable-head'
+import { useListSearchActions } from '@/hooks/use-list-search'
+import { useNavigate, useSearch } from '@tanstack/react-router'
+import {
   fetchHealth,
-  fetchRuns,
+  fetchRunsPage,
   type HealthResponse,
   type PipelineRun,
 } from '@/services/api'
@@ -52,11 +66,20 @@ import {
 export function PipelinePage() {
   const [health, setHealth] = useState<HealthResponse | null>(null)
   const [runs, setRuns] = useState<PipelineRun[]>([])
+  const [runsTotal, setRunsTotal] = useState(0)
   const [loading, setLoading] = useState(false)
   const hasLoadedRef = useRef(false)
   const [selectedRun, setSelectedRun] = useState<PipelineRun | null>(null)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [copied, setCopied] = useState(false)
+  const search = useSearch({ from: '/_authenticated/pipeline/' })
+  const navigate = useNavigate({ from: '/pipeline/' })
+  const { goToPage, changePageSize, changeSort, changeFilter } =
+    useListSearchActions(search, (patch) =>
+      navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true }),
+    )
+  const currentSortBy = search.sort_by ?? 'started_at'
+  const currentSortDir = search.sort_dir ?? 'desc'
 
   const handleOpenDiagnostic = (run: PipelineRun) => {
     setSelectedRun(run)
@@ -85,8 +108,15 @@ export function PipelinePage() {
     const showLoading = !silent || !hasLoadedRef.current
     try {
       if (showLoading) setLoading(true)
-      const rData = await fetchRuns(50)
-      setRuns(rData)
+      const rData = await fetchRunsPage({
+        page: search.page,
+        page_size: search.page_size,
+        sort_by: search.sort_by,
+        sort_dir: search.sort_dir,
+        status: search.status,
+      })
+      setRuns(rData.items)
+      setRunsTotal(rData.total)
       hasLoadedRef.current = true
     } catch (err: unknown) {
       toast.error('Erro ao carregar execuções da esteira', {
@@ -95,7 +125,11 @@ export function PipelinePage() {
     } finally {
       if (showLoading) setLoading(false)
     }
-  }, [])
+  }, [search.page, search.page_size, search.sort_by, search.sort_dir, search.status])
+
+  const retry = useRetryAction('pipeline', () => {
+    void loadData(true)
+  })
 
   useEffect(() => {
     let active = true
@@ -275,7 +309,7 @@ export function PipelinePage() {
         {/* Runs History Table */}
         <Card className='rounded-xl border border-border/80 bg-card shadow-xs'>
           <CardHeader className='p-5 pb-3 border-b border-border/60'>
-            <div className='flex items-center justify-between'>
+            <div className='flex items-center justify-between gap-3 flex-wrap'>
               <div>
                 <CardTitle className='text-sm font-bold uppercase tracking-wider text-foreground'>
                   Histórico de Execuções da Esteira
@@ -284,9 +318,27 @@ export function PipelinePage() {
                   Registros individuais das tarefas executadas pelo pipeline
                 </CardDescription>
               </div>
-              <span className='inline-flex items-center px-2 py-0.5 rounded text-xs font-bold text-white bg-slate-900 dark:bg-slate-800'>
-                {runs.length} {runs.length === 1 ? 'execução' : 'execuções'}
-              </span>
+              <div className='flex items-center gap-2'>
+                <Select
+                  value={search.status ?? 'all'}
+                  onValueChange={(value) =>
+                    changeFilter({ status: value === 'all' ? undefined : value })
+                  }
+                >
+                  <SelectTrigger className='h-8 w-40 text-xs'>
+                    <SelectValue placeholder='Todos os status' />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value='all'>Todos os status</SelectItem>
+                    <SelectItem value='completed'>Concluído</SelectItem>
+                    <SelectItem value='running'>Em Andamento</SelectItem>
+                    <SelectItem value='failed'>Falhou</SelectItem>
+                  </SelectContent>
+                </Select>
+                <span className='inline-flex items-center px-2 py-0.5 rounded text-xs font-bold text-white bg-slate-900 dark:bg-slate-800'>
+                  {runsTotal} {runsTotal === 1 ? 'execução' : 'execuções'}
+                </span>
+              </div>
             </div>
           </CardHeader>
           <CardContent className='p-0'>
@@ -303,11 +355,46 @@ export function PipelinePage() {
                 <Table>
                   <TableHeader className='bg-muted/25'>
                     <TableRow className='hover:bg-transparent border-b border-border/60'>
-                      <TableHead className='text-xs font-bold text-foreground py-2.5 pl-5 w-[110px]'>ID</TableHead>
-                      <TableHead className='text-xs font-bold text-foreground py-2.5 w-[180px]'>Início</TableHead>
-                      <TableHead className='text-xs font-bold text-foreground py-2.5 w-[130px]'>Estágio</TableHead>
-                      <TableHead className='text-xs font-bold text-foreground py-2.5 w-[140px]'>Status</TableHead>
-                      <TableHead className='text-xs font-bold text-foreground py-2.5 w-[100px]'>Duração</TableHead>
+                      <SortableHead
+                        label='ID'
+                        sortKey='id'
+                        currentSortBy={currentSortBy}
+                        currentSortDir={currentSortDir}
+                        onSort={(key) => changeSort(key, currentSortBy, currentSortDir)}
+                        className='pl-5 w-[110px]'
+                      />
+                      <SortableHead
+                        label='Início'
+                        sortKey='started_at'
+                        currentSortBy={currentSortBy}
+                        currentSortDir={currentSortDir}
+                        onSort={(key) => changeSort(key, currentSortBy, currentSortDir)}
+                        className='w-[180px]'
+                      />
+                      <SortableHead
+                        label='Estágio'
+                        sortKey='stage'
+                        currentSortBy={currentSortBy}
+                        currentSortDir={currentSortDir}
+                        onSort={(key) => changeSort(key, currentSortBy, currentSortDir)}
+                        className='w-[130px]'
+                      />
+                      <SortableHead
+                        label='Status'
+                        sortKey='status'
+                        currentSortBy={currentSortBy}
+                        currentSortDir={currentSortDir}
+                        onSort={(key) => changeSort(key, currentSortBy, currentSortDir)}
+                        className='w-[140px]'
+                      />
+                      <SortableHead
+                        label='Duração'
+                        sortKey='duration_seconds'
+                        currentSortBy={currentSortBy}
+                        currentSortDir={currentSortDir}
+                        onSort={(key) => changeSort(key, currentSortBy, currentSortDir)}
+                        className='w-[100px]'
+                      />
                       <TableHead className='text-xs font-bold text-foreground py-2.5 pr-5'>Diagnóstico / Observações</TableHead>
                     </TableRow>
                   </TableHeader>
@@ -334,15 +421,35 @@ export function PipelinePage() {
                         </TableCell>
                         <TableCell className='text-xs py-3 pr-5'>
                           {run.error_message ? (
-                            <Button
-                              variant='outline'
-                              size='sm'
-                              onClick={() => handleOpenDiagnostic(run)}
-                              className='h-7 px-2.5 text-xs font-semibold gap-1.5 border-rose-300 dark:border-rose-800 bg-rose-50 text-rose-800 dark:bg-rose-950 dark:text-rose-200 hover:bg-rose-100 hover:text-rose-900 transition-colors'
-                            >
-                              <AlertCircle className='size-3 text-rose-600 dark:text-rose-400 shrink-0' />
-                              Ver Detalhes do Erro
-                            </Button>
+                            <div className='flex items-center gap-2 flex-wrap'>
+                              <Button
+                                variant='outline'
+                                size='sm'
+                                onClick={() => handleOpenDiagnostic(run)}
+                                className='h-7 px-2.5 text-xs font-semibold gap-1.5 border-rose-300 dark:border-rose-800 bg-rose-50 text-rose-800 dark:bg-rose-950 dark:text-rose-200 hover:bg-rose-100 hover:text-rose-900 transition-colors'
+                              >
+                                <AlertCircle className='size-3 text-rose-600 dark:text-rose-400 shrink-0' />
+                                Ver Detalhes do Erro
+                              </Button>
+                              {run.status === 'failed' && (
+                                <Button
+                                  variant='outline'
+                                  size='sm'
+                                  disabled={retry.retrying}
+                                  onClick={() =>
+                                    retry.requestRetry({
+                                      kind: 'run',
+                                      id: run.id,
+                                      label: `run ${run.id.slice(0, 8)}`,
+                                    })
+                                  }
+                                  className='h-7 px-2.5 text-xs font-semibold gap-1.5 border-border shadow-2xs hover:bg-accent'
+                                >
+                                  <RefreshCw className='size-3 shrink-0' />
+                                  Tentar de novo
+                                </Button>
+                              )}
+                            </div>
                           ) : run.run_metadata && run.run_metadata.script_hook ? (
                             <div className='flex items-center gap-2 max-w-[400px]'>
                               <span className='text-[11px] text-muted-foreground truncate italic' title={run.run_metadata.script_hook}>
@@ -369,6 +476,15 @@ export function PipelinePage() {
                   </TableBody>
                 </Table>
               </div>
+            )}
+            {runsTotal > 0 && (
+              <ServerPagination
+                page={search.page}
+                pageSize={search.page_size}
+                total={runsTotal}
+                onPageChange={goToPage}
+                onPageSizeChange={changePageSize}
+              />
             )}
           </CardContent>
         </Card>
@@ -406,7 +522,7 @@ export function PipelinePage() {
           </DialogHeader>
 
           {selectedRun && (
-            <div className='space-y-4 py-2 text-xs'>
+            <div className='min-w-0 space-y-4 py-2 text-xs'>
               {/* Metric summary boxes */}
               <div className='grid grid-cols-3 gap-3'>
                 <div className='rounded-lg border border-border/70 bg-muted/30 p-2.5'>
@@ -441,7 +557,7 @@ export function PipelinePage() {
                       variant='ghost'
                       size='sm'
                       onClick={() => handleCopy(selectedRun.error_message)}
-                      className='h-6 text-[11px] gap-1 px-2 text-muted-foreground hover:text-foreground'
+                      className='h-6 min-w-[74px] justify-center text-[11px] gap-1 px-2 text-muted-foreground hover:text-foreground'
                     >
                       {copied ? (
                         <Check className='size-3 text-emerald-600' />
@@ -451,7 +567,7 @@ export function PipelinePage() {
                       {copied ? 'Copiado' : 'Copiar'}
                     </Button>
                   </div>
-                  <div className='rounded-lg border border-rose-300 dark:border-rose-900/60 bg-slate-950 dark:bg-black p-3.5 font-mono text-[11px] leading-relaxed text-rose-300 overflow-x-auto whitespace-pre-wrap max-h-64 selection:bg-rose-900 selection:text-white'>
+                  <div className='min-w-0 max-w-full rounded-lg border border-rose-300 dark:border-rose-900/60 bg-slate-950 dark:bg-black p-3.5 font-mono text-[11px] leading-relaxed text-rose-300 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] max-h-64 selection:bg-rose-900 selection:text-white'>
                     {selectedRun.error_message}
                   </div>
                 </div>
@@ -464,7 +580,7 @@ export function PipelinePage() {
                     <FileCode className='size-3.5 text-muted-foreground' />
                     Metadados da Execução
                   </span>
-                  <div className='rounded-lg border border-border bg-muted/30 p-3 font-mono text-[11px] leading-relaxed text-foreground overflow-x-auto whitespace-pre-wrap max-h-48'>
+                  <div className='min-w-0 max-w-full rounded-lg border border-border bg-muted/30 p-3 font-mono text-[11px] leading-relaxed text-foreground overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] max-h-48'>
                     {JSON.stringify(selectedRun.run_metadata, null, 2)}
                   </div>
                 </div>
@@ -473,6 +589,24 @@ export function PipelinePage() {
           )}
 
           <DialogFooter className='border-t border-border/60 pt-3'>
+            {selectedRun?.status === 'failed' && (
+              <Button
+                size='sm'
+                disabled={retry.retrying}
+                onClick={() => {
+                  setDialogOpen(false)
+                  retry.requestRetry({
+                    kind: 'run',
+                    id: selectedRun.id,
+                    label: `run ${selectedRun.id.slice(0, 8)}`,
+                  })
+                }}
+                className='gap-1.5 text-xs h-8 font-medium bg-slate-900 hover:bg-slate-800 text-white dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white shadow-xs'
+              >
+                <RefreshCw className='size-3.5' />
+                Tentar de novo
+              </Button>
+            )}
             <Button
               variant='outline'
               size='sm'
@@ -484,6 +618,13 @@ export function PipelinePage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <RetryConfirmDialog
+        target={retry.confirmTarget}
+        retrying={retry.retrying}
+        onCancel={retry.cancelRetry}
+        onConfirm={() => void retry.confirmRetry()}
+      />
     </>
   )
 }

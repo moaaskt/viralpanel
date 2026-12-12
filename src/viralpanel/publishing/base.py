@@ -50,6 +50,8 @@ class MockPublisher(BasePublisher):
             fake_url = f"https://www.tiktok.com/@creator/video/{1000000000 + idx}"
         elif plat == "instagram":
             fake_url = f"https://www.instagram.com/reel/C{idx}viral{idx}/"
+        elif plat == "facebook":
+            fake_url = f"https://www.facebook.com/reel/{2000000000 + idx}"
         elif plat == "youtube":
             fake_url = f"https://www.youtube.com/shorts/mock_yt_{idx}"
         else:

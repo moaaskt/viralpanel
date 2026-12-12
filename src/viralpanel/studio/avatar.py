@@ -26,10 +26,11 @@ class AvatarConfig:
     avatar_image_path: Path | str | None = None
     size: int = SafeZones9x16.AVATAR_SIZE
     crop_mode: Literal["circle_alpha", "native_rgba"] = "circle_alpha"
-    border_color: str = ZuntoPalette.IMPACT_YELLOW
+    # Padrão v8 da abelha (11/12): borda circular fixa de 6px #FFD400.
+    border_color: str = ZuntoPalette.MASTER_YELLOW
     border_width: int = 6
-    overlay_x_expr: str = f"W-w-{SafeZones9x16.AVATAR_MARGIN_RIGHT}"
-    overlay_y_expr: str = f"H-h-{SafeZones9x16.AVATAR_MARGIN_BOTTOM}"
+    overlay_x_expr: str = f"{SafeZones9x16.AVATAR_MARGIN_LEFT}"
+    overlay_y_expr: str = f"{SafeZones9x16.AVATAR_MARGIN_TOP}"
     enable_waveform: bool = False
     waveform_color: str = "#FACC15@0.85"
 
@@ -141,14 +142,14 @@ class AudioReactiveAvatarAnimator(BaseAvatarAnimator):
             cx = size / 2.0
             cy = size / 2.0
 
-            # Decomposição RGB da cor da borda (#FACC15 -> R=250, G=204, B=21)
+            # Decomposição RGB da cor da borda (#FFD400 -> R=255, G=212, B=0)
             border_color_clean = self.config.border_color.strip().lstrip("#")
             if len(border_color_clean) >= 6:
                 r_val = int(border_color_clean[0:2], 16)
                 g_val = int(border_color_clean[2:4], 16)
                 b_val = int(border_color_clean[4:6], 16)
             else:
-                r_val, g_val, b_val = 250, 204, 21
+                r_val, g_val, b_val = 255, 212, 0
 
             geq_expr = (
                 f"geq="
@@ -175,31 +176,87 @@ class AudioReactiveAvatarAnimator(BaseAvatarAnimator):
                     f"[0:v]scale={size}:{size}:force_original_aspect_ratio=increase,"
                     f"crop={size}:{size},format=rgba,{geq_expr}[vout]"
                 )
-            cmd = [
-                "ffmpeg",
-                "-y",
-                "-loop",
-                "1",
-                "-i",
-                str(img_path),
-                "-i",
-                str(audio_path),
-                "-filter_complex",
-                filter_complex,
-                "-map",
-                "[vout]",
-                "-map",
-                "1:a",
-                "-c:v",
-                "png",
-                "-pix_fmt",
-                "rgba",
-                "-c:a",
-                "aac",
-                "-shortest",
-                str(output_path),
-            ]
-            subprocess.run(cmd, check=True, capture_output=True, timeout=90)
+            if self.config.enable_waveform:
+                # Modo legado (waveform): mantém o comando único original.
+                cmd = [
+                    "ffmpeg",
+                    "-y",
+                    "-loop",
+                    "1",
+                    "-i",
+                    str(img_path),
+                    "-i",
+                    str(audio_path),
+                    "-filter_complex",
+                    filter_complex,
+                    "-map",
+                    "[vout]",
+                    "-map",
+                    "1:a",
+                    "-c:v",
+                    "png",
+                    "-pix_fmt",
+                    "rgba",
+                    "-c:a",
+                    "aac",
+                    "-shortest",
+                    str(output_path),
+                ]
+                subprocess.run(cmd, check=True, capture_output=True, timeout=90)
+            else:
+                # Avatar estático: a máscara circular (geq) é idêntica em todos
+                # os frames, então renderiza UM frame e faz loop dele. O comando
+                # único aplicava geq por frame e estourava o timeout de 90s em
+                # narrações longas (~45s).
+                frame_path = output_path.with_suffix(".frame.png")
+                frame_cmd = [
+                    "ffmpeg",
+                    "-y",
+                    "-i",
+                    str(img_path),
+                    "-filter_complex",
+                    filter_complex,
+                    "-map",
+                    "[vout]",
+                    "-frames:v",
+                    "1",
+                    "-c:v",
+                    "png",
+                    "-pix_fmt",
+                    "rgba",
+                    str(frame_path),
+                ]
+                try:
+                    subprocess.run(frame_cmd, check=True, capture_output=True, timeout=90)
+                    cmd = [
+                        "ffmpeg",
+                        "-y",
+                        "-framerate",
+                        "24",
+                        "-loop",
+                        "1",
+                        "-t",
+                        str(duration),
+                        "-i",
+                        str(frame_path),
+                        "-i",
+                        str(audio_path),
+                        "-map",
+                        "0:v",
+                        "-map",
+                        "1:a",
+                        "-c:v",
+                        "png",
+                        "-pix_fmt",
+                        "rgba",
+                        "-c:a",
+                        "aac",
+                        "-shortest",
+                        str(output_path),
+                    ]
+                    subprocess.run(cmd, check=True, capture_output=True, timeout=90)
+                finally:
+                    frame_path.unlink(missing_ok=True)
             actual = probe_duration(output_path) or duration
             return output_path, round(actual, 2)
 

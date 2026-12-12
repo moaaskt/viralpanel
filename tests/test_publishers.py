@@ -1,8 +1,10 @@
 import io
 import json
+import stat
+import time
 import urllib.error
 import urllib.parse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -68,17 +70,60 @@ def test_tiktok_publisher_handles_missing_token_and_chunk_bounds(tmp_path):
     dummy_video.write_bytes(b"TESTDATA")
     meta = MetadataGenerator().generate("Texto", "tiktok")
 
-    pub = TikTokPublisher(access_token="", poll_interval=0)
+    pub = TikTokPublisher(
+        access_token="",
+        refresh_token=None,
+        client_key=None,
+        client_secret=None,
+        poll_interval=0,
+    )
     res = pub.publish(dummy_video, meta)
     assert res.success is False
     assert res.status == "failed"
     assert "não configurado" in res.error_message
 
     with pytest.raises(ValueError, match="chunk_size"):
-        TikTokPublisher(access_token="tok", chunk_size=1024)
+        TikTokPublisher(
+            access_token="tok",
+            refresh_token=None,
+            client_key=None,
+            client_secret=None,
+            chunk_size=1024,
+        )
 
     with pytest.raises(ValueError, match="chunk_size"):
-        TikTokPublisher(access_token="tok", chunk_size=65 * 1024 * 1024)
+        TikTokPublisher(
+            access_token="tok",
+            refresh_token=None,
+            client_key=None,
+            client_secret=None,
+            chunk_size=65 * 1024 * 1024,
+        )
+
+
+def test_tiktok_publisher_rejects_future_scheduled_for(tmp_path):
+    """A Content Posting API não suporta agendamento: scheduled_for futuro é
+    recusado (fail-closed) sem tocar na rede, em vez de fingir agendamento
+    e publicar imediatamente."""
+    dummy_video = tmp_path / "video.mp4"
+    dummy_video.write_bytes(b"MP4DATA")
+    meta = MetadataGenerator().generate("Curiosidade", "tiktok")
+    pub = TikTokPublisher(
+        access_token="tt_secret_token",
+        refresh_token=None,
+        client_key=None,
+        client_secret=None,
+        poll_interval=0,
+    )
+
+    future = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(hours=5)
+    with patch("urllib.request.urlopen", side_effect=AssertionError("não deve chamar a API")):
+        res = pub.publish(dummy_video, meta, scheduled_for=future)
+
+    assert res.success is False
+    assert res.status == "failed"
+    assert "não suporta agendamento" in res.error_message
+    assert res.scheduled_for == future
 
 
 def test_tiktok_publisher_single_chunk_and_status_polling(tmp_path):
@@ -87,7 +132,14 @@ def test_tiktok_publisher_single_chunk_and_status_polling(tmp_path):
     dummy_video.write_bytes(payload_bytes)
     meta = MetadataGenerator().generate("Curiosidade rápida", "tiktok")
 
-    pub = TikTokPublisher(access_token="tt_secret_token", poll_interval=0)
+    pub = TikTokPublisher(
+        access_token="tt_secret_token",
+        refresh_token=None,
+        client_key=None,
+        client_secret=None,
+        expires_at=time.time() + 7200,  # token válido: não herdar a expiração do .env real
+        poll_interval=0,
+    )
     captured_reqs = []
 
     responses = [
@@ -168,6 +220,10 @@ def test_tiktok_publisher_multi_chunk_respects_5mb_limit_and_final_chunk(tmp_pat
     meta = MetadataGenerator().generate("Vídeo longo multi-chunk", "tiktok")
     pub = TikTokPublisher(
         access_token="tt_multi_tok",
+        refresh_token=None,
+        client_key=None,
+        client_secret=None,
+        expires_at=time.time() + 7200,  # token válido: não herdar a expiração do .env real
         chunk_size=min_chunk,
         poll_interval=0,
     )
@@ -220,6 +276,10 @@ def test_tiktok_publisher_errors_incomplete_failed_rate_limit_and_timeout(tmp_pa
     secret_tok = "tt_super_secret_999"
     pub = TikTokPublisher(
         access_token=secret_tok,
+        refresh_token=None,
+        client_key=None,
+        client_secret=None,
+        expires_at=time.time() + 7200,  # token válido: não herdar a expiração do .env real
         max_poll_attempts=2,
         poll_interval=0,
     )
@@ -368,6 +428,54 @@ def test_instagram_publisher_resumable_upload_and_polling_success(tmp_path):
     assert pub_req.full_url.endswith("/v21.0/act_123/media_publish")
     pub_form = dict(urllib.parse.parse_qsl(pub_req.data.decode("utf-8")))
     assert pub_form["creation_id"] == "container_abc"
+
+
+def test_instagram_publisher_scheduled_skips_media_publish(tmp_path):
+    """Com scheduled_for, o container é criado com scheduled_publish_time e a
+    Meta publica sozinha no horário: media_publish NÃO é chamado (chamá-lo
+    publicaria o Reel imediatamente, anulando o agendamento)."""
+    dummy_video = tmp_path / "reel.mp4"
+    video_bytes = b"REELS_BINARY_STREAM_DATA"
+    dummy_video.write_bytes(video_bytes)
+    meta = MetadataGenerator().generate("Curiosidade no Reels", "instagram")
+
+    pub = InstagramPublisher(
+        access_token="ig_secret_token",
+        account_id="act_123",
+        max_poll_attempts=5,
+        poll_interval=0,
+    )
+    captured_reqs = []
+    future = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(hours=5)
+
+    responses = [
+        _create_mock_response(
+            {
+                "id": "container_sched",
+                "uri": "https://rupload.facebook.com/ig-api-upload/v21.0/container_sched",
+            }
+        ),
+        _create_mock_response({"success": True}),
+        _create_mock_response({"status_code": "FINISHED"}),
+    ]
+
+    def fake_urlopen(req, timeout=None):
+        captured_reqs.append(req)
+        return responses.pop(0)
+
+    with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+        res = pub.publish(dummy_video, meta, scheduled_for=future)
+
+    assert res.success is True
+    assert res.status == "scheduled"
+    assert res.publication_id == "container_sched"
+    assert res.url is None
+    assert res.scheduled_for == future
+    assert not any("media_publish" in r.full_url for r in captured_reqs)
+
+    container_req = captured_reqs[0]
+    container_form = dict(urllib.parse.parse_qsl(container_req.data.decode("utf-8")))
+    assert container_form["scheduled_publish_time"] == str(int(future.timestamp()))
 
 
 def test_instagram_publisher_error_status_polling_timeout_incomplete_and_429(tmp_path):
@@ -609,3 +717,268 @@ def test_youtube_publisher_retries_once_on_http_401_and_handles_errors(tmp_path)
     assert res_429.success is False
     assert res_429.status == "failed"
     assert "HTTP 429" in res_429.error_message
+
+
+# TikTokPublisher — refresh OAuth2 (access token 2h / refresh token 180 dias)
+# ---------------------------------------------------------------------------
+
+
+def _tiktok_token_response(**overrides):
+    payload = {
+        "access_token": "tt_new_access",
+        "refresh_token": "tt_new_refresh",
+        "expires_in": 7200,
+        "refresh_expires_in": 15552000,
+        "open_id": "open_id_test_1",
+        "scope": "user.info.basic,video.upload,video.publish",
+        "token_type": "Bearer",
+    }
+    payload.update(overrides)
+    return _create_mock_response(payload)
+
+
+def _make_tiktok_publisher(tmp_path, **overrides):
+    kwargs = dict(
+        access_token="tt_old_access",
+        refresh_token="tt_old_refresh",
+        client_key="tt_client_key_1",
+        client_secret="tt_client_secret_1",
+        # Token válido por padrão: sem expires_at explícito o publisher herdaria
+        # TIKTOK_TOKEN_EXPIRES_AT do .env real — e os testes passariam a
+        # depender do token real estar válido (quebrou quando ele expirou).
+        expires_at=time.time() + 7200,
+        poll_interval=0,
+        env_path=tmp_path / ".env",
+    )
+    kwargs.update(overrides)
+    return TikTokPublisher(**kwargs)
+
+
+def _tiktok_publish_success_responses(publish_id="tt_9"):
+    return [
+        _create_mock_response(
+            {
+                "data": {
+                    "publish_id": publish_id,
+                    "upload_url": f"https://upload.example/{publish_id}",
+                },
+                "error": {"code": "ok"},
+            }
+        ),
+        _create_mock_response(b""),
+        _create_mock_response(
+            {
+                "data": {
+                    "status": "PUBLISH_COMPLETE",
+                    "publicaly_available_post_id": [7499001122],
+                },
+                "error": {"code": "ok"},
+            }
+        ),
+    ]
+
+
+def test_tiktok_refresh_renews_tokens_and_persists_to_env(tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text("OTHER_KEY=keep\nTIKTOK_ACCESS_TOKEN=tt_old_access\n")
+    pub = _make_tiktok_publisher(tmp_path)
+    captured = []
+
+    def fake_urlopen(req, timeout=None):
+        captured.append(req)
+        return _tiktok_token_response()
+
+    with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+        new_token = pub._refresh_access_token()
+
+    assert new_token == "tt_new_access"
+    assert pub.access_token == "tt_new_access"
+    assert pub.refresh_token == "tt_new_refresh"
+    assert pub.expires_at is not None and pub.expires_at > time.time()
+    assert pub.refresh_expires_at is not None and pub.refresh_expires_at > time.time()
+
+    assert len(captured) == 1
+    req = captured[0]
+    assert req.full_url == TikTokPublisher.TOKEN_ENDPOINT
+    assert req.full_url.endswith("/oauth/token/")  # barra final obrigatória
+    assert req.get_method() == "POST"
+    body = urllib.parse.parse_qs(req.data.decode("utf-8"))
+    assert body["grant_type"] == ["refresh_token"]
+    assert body["client_key"] == ["tt_client_key_1"]
+    assert body["client_secret"] == ["tt_client_secret_1"]
+    assert body["refresh_token"] == ["tt_old_refresh"]
+
+    saved = env_file.read_text(encoding="utf-8")
+    assert "OTHER_KEY=keep" in saved
+    assert "TIKTOK_ACCESS_TOKEN=tt_new_access" in saved
+    assert "TIKTOK_REFRESH_TOKEN=tt_new_refresh" in saved
+    assert "TIKTOK_TOKEN_EXPIRES_AT=" in saved
+    assert "TIKTOK_REFRESH_EXPIRES_AT=" in saved
+    assert "TIKTOK_OPEN_ID=open_id_test_1" in saved
+    assert "tt_old_access" not in saved
+    assert stat.S_IMODE(env_file.stat().st_mode) == 0o600
+
+
+def test_tiktok_refresh_without_credentials_raises(tmp_path):
+    pub = TikTokPublisher(
+        access_token="tok",
+        refresh_token=None,
+        client_key=None,
+        client_secret=None,
+        poll_interval=0,
+        env_path=tmp_path / ".env",
+    )
+    with pytest.raises(ValueError, match="Refresh do TikTok indisponível"):
+        pub._refresh_access_token()
+
+
+def test_tiktok_refresh_incomplete_response_raises(tmp_path):
+    pub = _make_tiktok_publisher(tmp_path)
+    with patch("urllib.request.urlopen", return_value=_create_mock_response({})):
+        with pytest.raises(ValueError, match="access_token ausente"):
+            pub._refresh_access_token()
+
+
+def test_tiktok_publish_refreshes_expired_token_before_init(tmp_path):
+    dummy_video = tmp_path / "video.mp4"
+    dummy_video.write_bytes(b"SMALL")
+    meta = MetadataGenerator().generate("Curiosidade", "tiktok")
+    pub = _make_tiktok_publisher(tmp_path, expires_at=time.time() - 3600)
+    calls = []
+
+    def fake_urlopen(req, timeout=None):
+        calls.append(req)
+        if req.full_url == TikTokPublisher.TOKEN_ENDPOINT:
+            return _tiktok_token_response()
+        if req.full_url == TikTokPublisher.INIT_ENDPOINT:
+            return _tiktok_publish_success_responses()[0]
+        if req.get_method() == "PUT":
+            return _create_mock_response(b"")
+        return _create_mock_response(
+            {
+                "data": {"status": "PUBLISH_COMPLETE", "publicaly_available_post_id": [1]},
+                "error": {"code": "ok"},
+            }
+        )
+
+    with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+        res = pub.publish(dummy_video, meta)
+
+    assert res.success is True
+    assert res.status == "published"
+    assert calls[0].full_url == TikTokPublisher.TOKEN_ENDPOINT  # refresh antes do init
+    init_req = next(r for r in calls if r.full_url == TikTokPublisher.INIT_ENDPOINT)
+    assert _headers_lower(init_req)["authorization"] == "Bearer tt_new_access"
+
+
+def test_tiktok_publish_retries_once_after_401_on_init(tmp_path):
+    dummy_video = tmp_path / "video.mp4"
+    dummy_video.write_bytes(b"SMALL")
+    meta = MetadataGenerator().generate("Curiosidade", "tiktok")
+    pub = _make_tiktok_publisher(tmp_path)  # sem expires_at: token considerado válido
+    events = []
+
+    def fake_urlopen(req, timeout=None):
+        if req.full_url == TikTokPublisher.TOKEN_ENDPOINT:
+            events.append("refresh")
+            return _tiktok_token_response()
+        if req.full_url == TikTokPublisher.INIT_ENDPOINT:
+            auth = _headers_lower(req)["authorization"]
+            events.append(f"init:{auth}")
+            if auth == "Bearer tt_old_access":
+                raise _http_error(
+                    TikTokPublisher.INIT_ENDPOINT, 401, "Unauthorized", "invalid token"
+                )
+            return _tiktok_publish_success_responses()[0]
+        if req.get_method() == "PUT":
+            return _create_mock_response(b"")
+        return _create_mock_response(
+            {"data": {"status": "PUBLISH_COMPLETE"}, "error": {"code": "ok"}}
+        )
+
+    with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+        res = pub.publish(dummy_video, meta)
+
+    assert res.success is True
+    assert events == [
+        "init:Bearer tt_old_access",
+        "refresh",
+        "init:Bearer tt_new_access",
+    ]
+
+
+def test_tiktok_publish_persistent_401_after_refresh_fails_without_leaking(tmp_path):
+    dummy_video = tmp_path / "video.mp4"
+    dummy_video.write_bytes(b"SMALL")
+    meta = MetadataGenerator().generate("Curiosidade", "tiktok")
+    pub = _make_tiktok_publisher(tmp_path)
+    events = []
+
+    def fake_urlopen(req, timeout=None):
+        if req.full_url == TikTokPublisher.TOKEN_ENDPOINT:
+            events.append("refresh")
+            return _tiktok_token_response()
+        if req.full_url == TikTokPublisher.INIT_ENDPOINT:
+            events.append("init")
+            raise _http_error(
+                TikTokPublisher.INIT_ENDPOINT,
+                401,
+                "Unauthorized",
+                "rejected tt_client_secret_1 tt_old_refresh tt_new_access",
+            )
+        raise AssertionError("não deve chegar ao upload")
+
+    with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+        res = pub.publish(dummy_video, meta)
+
+    assert res.success is False
+    assert res.status == "failed"
+    assert events == ["init", "refresh", "init"]  # retry uma única vez
+    assert "HTTP 401" in res.error_message
+    assert "tt_client_secret_1" not in res.error_message
+    assert "tt_old_refresh" not in res.error_message
+    assert "tt_new_access" not in res.error_message
+
+
+def test_tiktok_publish_refresh_failure_fails_closed(tmp_path):
+    dummy_video = tmp_path / "video.mp4"
+    dummy_video.write_bytes(b"SMALL")
+    meta = MetadataGenerator().generate("Curiosidade", "tiktok")
+    pub = _make_tiktok_publisher(tmp_path, expires_at=time.time() - 10)
+    with patch("urllib.request.urlopen", return_value=_create_mock_response({})):
+        res = pub.publish(dummy_video, meta)
+    assert res.success is False
+    assert res.status == "failed"
+    assert "access_token ausente" in res.error_message
+    assert "tt_client_secret_1" not in res.error_message
+    assert "tt_old_refresh" not in res.error_message
+
+
+def test_tiktok_publish_without_token_or_refresh_fails(tmp_path):
+    dummy_video = tmp_path / "video.mp4"
+    dummy_video.write_bytes(b"SMALL")
+    meta = MetadataGenerator().generate("Curiosidade", "tiktok")
+    pub = TikTokPublisher(
+        access_token="",
+        refresh_token=None,
+        client_key=None,
+        client_secret=None,
+        poll_interval=0,
+    )
+    with patch("urllib.request.urlopen", side_effect=AssertionError("não deve chamar a API")):
+        res = pub.publish(dummy_video, meta)
+    assert res.success is False
+    assert res.status == "failed"
+    assert "não configurado" in res.error_message
+
+
+def test_tiktok_parse_expiry_iso_epoch_and_invalid():
+    from viralpanel.publishing.tiktok import _parse_expiry
+
+    assert _parse_expiry("2026-12-11T02:16:00+00:00") == datetime(
+        2026, 12, 11, 2, 16, tzinfo=timezone.utc
+    ).timestamp()
+    assert _parse_expiry("1797000000") == 1797000000.0
+    assert _parse_expiry(None) is None
+    assert _parse_expiry("") is None
+    assert _parse_expiry("não-é-data") is None

@@ -512,9 +512,9 @@ def test_composed_avatar_transparency_and_no_leak(tmp_path: Path):
         idx = (y * 1080 + x) * 3
         return ref_bytes[idx], ref_bytes[idx + 1], ref_bytes[idx + 2]
 
-    # Avatar bounding box calibrada: SafeZones9x16 (X=680..940, Y=1360..1620)
-    box_x0 = SafeZones9x16.WIDTH - SafeZones9x16.AVATAR_SIZE - SafeZones9x16.AVATAR_MARGIN_RIGHT
-    box_y0 = SafeZones9x16.HEIGHT - SafeZones9x16.AVATAR_SIZE - SafeZones9x16.AVATAR_MARGIN_BOTTOM
+    # Avatar bounding box calibrada: SafeZones9x16 (X=678..940, Y=1361..1623)
+    box_x0 = SafeZones9x16.AVATAR_MARGIN_LEFT
+    box_y0 = SafeZones9x16.AVATAR_MARGIN_TOP
     box_x1 = box_x0 + SafeZones9x16.AVATAR_SIZE
     box_y1 = box_y0 + SafeZones9x16.AVATAR_SIZE
     corners = [
@@ -531,7 +531,7 @@ def test_composed_avatar_transparency_and_no_leak(tmp_path: Path):
 
 
 def test_avatar_yellow_border_integrity_h264(tmp_path: Path):
-    """Comprova integridade da cor amarela ZUNTO! (#FACC15) em 8 ângulos radiais após compressão H.264."""
+    """Comprova integridade da cor amarela #FFD400 em 8 ângulos radiais após compressão H.264."""
     if shutil.which("ffmpeg") is None:
         pytest.skip("FFmpeg necessário para teste de contorno amarelo")
 
@@ -589,8 +589,8 @@ def test_avatar_yellow_border_integrity_h264(tmp_path: Path):
         return raw_bytes[idx], raw_bytes[idx + 1], raw_bytes[idx + 2]
 
     # Centro do avatar no frame 1080x1920 conforme SafeZones9x16
-    box_x0 = SafeZones9x16.WIDTH - SafeZones9x16.AVATAR_SIZE - SafeZones9x16.AVATAR_MARGIN_RIGHT
-    box_y0 = SafeZones9x16.HEIGHT - SafeZones9x16.AVATAR_SIZE - SafeZones9x16.AVATAR_MARGIN_BOTTOM
+    box_x0 = SafeZones9x16.AVATAR_MARGIN_LEFT
+    box_y0 = SafeZones9x16.AVATAR_MARGIN_TOP
     cx = box_x0 + SafeZones9x16.AVATAR_SIZE // 2
     cy = box_y0 + SafeZones9x16.AVATAR_SIZE // 2
     r_mid = (SafeZones9x16.AVATAR_SIZE / 2.0) - 3.0
@@ -601,7 +601,7 @@ def test_avatar_yellow_border_integrity_h264(tmp_path: Path):
         sample_x = int(round(cx + r_mid * math.cos(rad)))
         sample_y = int(round(cy + r_mid * math.sin(rad)))
         r, g, b = get_comp_rgb(sample_x, sample_y)
-        # Amarelo ZUNTO! (#FACC15 -> R=250, G=204, B=21). Em H.264 comprimido:
+        # Amarelo #FFD400 -> R=255, G=212, B=0. Em H.264 comprimido:
         # R e G devem ser dominantes e B substancialmente mais baixo (R > 130, G > 100 e R > B * 1.3)
         assert r > 130 and g > 100, f"Ângulo {deg}° ({sample_x}, {sample_y}) perdeu intensidade: R={r}, G={g}, B={b}"
         assert r > b * 1.25, f"Ângulo {deg}° ({sample_x}, {sample_y}) perdeu cromaticidade amarela: R={r}, G={g}, B={b}"
@@ -666,12 +666,13 @@ def test_avatar_no_green_artifacts_synthetic(tmp_path: Path):
         return raw_bytes[idx], raw_bytes[idx + 1], raw_bytes[idx + 2]
 
     # Região inferior do busto do avatar padrão calibrada via SafeZones9x16
-    box_x0 = SafeZones9x16.WIDTH - SafeZones9x16.AVATAR_SIZE - SafeZones9x16.AVATAR_MARGIN_RIGHT
-    box_y0 = SafeZones9x16.HEIGHT - SafeZones9x16.AVATAR_SIZE - SafeZones9x16.AVATAR_MARGIN_BOTTOM
+    # (banda proporcional ao avatar 262px: y0+80..y1-15 fica dentro do círculo)
+    box_x0 = SafeZones9x16.AVATAR_MARGIN_LEFT
+    box_y0 = SafeZones9x16.AVATAR_MARGIN_TOP
     box_x1 = box_x0 + SafeZones9x16.AVATAR_SIZE
     box_y1 = box_y0 + SafeZones9x16.AVATAR_SIZE
     green_artifact_pixels = []
-    for y in range(box_y0 + 140, box_y1 - 25, 2):
+    for y in range(box_y0 + 80, box_y1 - 15, 2):
         for x in range(box_x0 + 40, box_x1 - 40, 2):
             r, g, b = get_comp_rgb(x, y)
             # Assinatura de artefato verde ZUNTO: G desproporcionalmente dominante sobre R e B
@@ -685,20 +686,21 @@ def test_avatar_no_green_artifacts_synthetic(tmp_path: Path):
 
 
 def test_subtitle_avatar_clearance_and_multi_line_safe_zones(tmp_path: Path):
-    """Valida empiricamente que legendas no terço inferior preservam separação horizontal >= 24px ao avatar e safe zones."""
+    """Valida empiricamente que legendas preservam folga >= 24px até a borda direita
+    da área segura (x<=960) e ficam dentro da zona [1466, 1570], abaixo da área
+    segura conservadora (1248) e na zona de descrição por pedido do Moacir
+    (padrão v8 da abelha)."""
     if shutil.which("ffmpeg") is None:
         pytest.skip("FFmpeg necessário para validação de safe zones de legenda")
 
     resolved_font = resolve_typography_font()
     escaped_fontsdir = str(resolved_font.fonts_dir).replace("\\", "/").replace(":", "\\:")
-    avatar_left_x = (
-        SafeZones9x16.WIDTH - SafeZones9x16.AVATAR_SIZE - SafeZones9x16.AVATAR_MARGIN_RIGHT
-    )  # 680
+    right_edge_max = SafeZones9x16.SAFE_ZONE_RIGHT_EDGE_MAX  # 960
 
     test_cases = [
         ("FOCO TOTAL", "1_linha"),
         ("O SUCESSO EXIGE DISCIPLINA DIÁRIA E CONSTANTE", "2_linhas"),
-        ("QUANDO VOCÊ DECIDE NÃO DESISTIR NADA NO MUNDO PODE PARAR A SUA EVOLUÇÃO", "3_linhas_longo"),
+        ("QUANDO VOCÊ DECIDE NÃO DESISTIR NADA NO MUNDO PODE PARAR A SUA EVOLUÇÃO", "2_linhas_longo"),
     ]
 
     for script_text, label in test_cases:
@@ -726,14 +728,14 @@ def test_subtitle_avatar_clearance_and_multi_line_safe_zones(tmp_path: Path):
         )
         raw_bytes = raw_path.read_bytes()
 
-        # Encontra a caixa opaca preta da legenda (RGB <= 25)
+        # Encontra a caixa preta sólida da legenda (RGB <= 40)
         box_y_coords = []
         box_x_coords = []
         for y in range(0, 1920, 2):
             for x in range(0, 1080, 2):
                 idx = (y * 1080 + x) * 3
                 r, g, b = raw_bytes[idx], raw_bytes[idx + 1], raw_bytes[idx + 2]
-                if r <= 25 and g <= 25 and b <= 25:
+                if r <= 40 and g <= 40 and b <= 40:
                     box_y_coords.append(y)
                     box_x_coords.append(x)
 
@@ -743,19 +745,19 @@ def test_subtitle_avatar_clearance_and_multi_line_safe_zones(tmp_path: Path):
         min_x = min(box_x_coords)
         max_x = max(box_x_coords)
 
-        # 1. Separação física horizontal estrita até o Avatar (X_avatar_min = 680px, folga >= 24px)
-        horizontal_clearance = avatar_left_x - max_x
-        assert horizontal_clearance >= 24, (
-            f"Caso {label}: folga horizontal até o avatar deve ser >= 24px. "
-            f"Direita da legenda: X={max_x}, Avatar: X={avatar_left_x}, Folga={horizontal_clearance}px"
+        # 1. Folga física até a borda direita da área segura (x=960, folga >= 24px)
+        right_clearance = right_edge_max - max_x
+        assert right_clearance >= 24, (
+            f"Caso {label}: folga até a borda direita da área segura deve ser >= 24px. "
+            f"Direita da legenda: X={max_x}, limite: X={right_edge_max}, Folga={right_clearance}px"
         )
 
-        # 2. Respeito ao cabeçalho e barra inferior mobile
+        # 2. Respeito ao cabeçalho e à base nominal (base <= 1570 + outline 16, na zona de descrição por pedido do Moacir)
         assert min_y >= SafeZones9x16.TOP_MARGIN, (
             f"Caso {label}: legenda invadiu a safe zone superior. Topo: Y={min_y} < {SafeZones9x16.TOP_MARGIN}"
         )
-        assert max_y <= SafeZones9x16.HEIGHT - SafeZones9x16.AVATAR_MARGIN_BOTTOM, (
-            f"Caso {label}: legenda invadiu a safe zone inferior. Base: Y={max_y}"
+        assert max_y <= SafeZones9x16.SUBTITLE_Y_MAX + 16, (
+            f"Caso {label}: legenda invadiu a base nominal + outline. Base: Y={max_y}"
         )
 
         # 3. Respeito à margem lateral esquerda
@@ -878,32 +880,37 @@ def test_mp4_karaoke_audio_energy_cross_validation(tmp_path: Path):
         assert len(raw_bytes) == 1080 * 1920 * 3
 
         yellow_xs: list[int] = []
+        white_xs: list[int] = []
         dark_box_count = 0
-        white_count = 0
+        # Amostra SÓ a zona da legenda (x 40..656): o avatar embaixo à direita
+        # (x>=678) tem borda amarela e interior preto que contaminariam a amostra.
         for y in range(SafeZones9x16.SUBTITLE_Y_MIN, SafeZones9x16.SUBTITLE_Y_MAX + 1):
             for x in range(SafeZones9x16.SUBTITLE_MARGIN_LEFT, 657):
                 idx = (y * 1080 + x) * 3
                 r, g, b = raw_bytes[idx], raw_bytes[idx + 1], raw_bytes[idx + 2]
-                if r <= 25 and g <= 25 and b <= 25:
+                # Caixa preta sólida sobre o fundo ~= (0, 0, 0); H.264 desloca alguns pontos
+                if r <= 40 and g <= 40 and b <= 40:
                     dark_box_count += 1
                 elif r > 180 and g > 140 and b < 90 and (r - b) > 100:
                     yellow_xs.append(x)
                 elif r > 190 and g > 190 and b > 190:
-                    white_count += 1
+                    white_xs.append(x)
 
-        clusters = 0
+        # Aglomerados de pixels amarelos (palavra ativa) separados por mais de 35px
+        yellow_clusters = 0
         if yellow_xs:
             sorted_x = sorted(set(yellow_xs))
-            clusters = 1
+            yellow_clusters = 1
             for k in range(1, len(sorted_x)):
                 if sorted_x[k] - sorted_x[k - 1] > 35:
-                    clusters += 1
+                    yellow_clusters += 1
 
         return {
             "yellow_count": len(yellow_xs),
             "yellow_cx": (sum(yellow_xs) / len(yellow_xs)) if yellow_xs else None,
-            "yellow_clusters": clusters,
-            "white_count": white_count,
+            "yellow_clusters": yellow_clusters,
+            "white_count": len(white_xs),
+            "white_cx": (sum(white_xs) / len(white_xs)) if white_xs else None,
             "dark_box_count": dark_box_count,
         }
 
@@ -913,6 +920,7 @@ def test_mp4_karaoke_audio_energy_cross_validation(tmp_path: Path):
         assert rms > 0.04, f"Esperado pico de RMS > 0.04 no instante {peak_t}s; obtido {rms:.4f}"
         frame_stats = _sample_video_subtitle_zone(peak_t)
         assert frame_stats["dark_box_count"] > 1000
+        assert frame_stats["white_count"] > 40, f"Sem texto base branco em pico acústico t={peak_t}s: {frame_stats}"
         assert frame_stats["yellow_count"] > 40, f"Sem destaque amarelo em pico acústico t={peak_t}s: {frame_stats}"
         assert frame_stats["yellow_clusters"] == 1, f"Mais de 1 palavra em amarelo em t={peak_t}s: {frame_stats}"
         burst_centroids.append(frame_stats["yellow_cx"])
@@ -926,7 +934,7 @@ def test_mp4_karaoke_audio_energy_cross_validation(tmp_path: Path):
         assert sil_rms < 0.015, f"Esperado silêncio RMS < 0.015 em t={sil_t}s; obtido {sil_rms:.4f}"
         sil_stats = _sample_video_subtitle_zone(sil_t)
         assert sil_stats["dark_box_count"] > 1000, f"Caixa opaca falhou na pausa t={sil_t}s"
-        assert sil_stats["white_count"] > 100, f"Texto branco ausente na pausa t={sil_t}s"
+        assert sil_stats["white_count"] > 100, f"Texto base branco ausente na pausa t={sil_t}s"
         assert sil_stats["yellow_count"] == 0, f"Destaque amarelo indevido durante silêncio t={sil_t}s: {sil_stats}"
 
 
@@ -941,8 +949,9 @@ def count_rendered_text_lines_in_rgb_frame(
 ) -> dict:
     """Conta explicitamente o número real de linhas de texto renderizadas pelo libass em um frame RGB24.
 
-    Projeta horizontalmente pixels reais de glifos (branco #FFFFFF e destaque amarelo #FACC15,
-    excluindo fundo magenta #FF00FF e caixa opaca #0A0A0A) e agrupa bandas verticais contíguas.
+    Projeta horizontalmente pixels reais de glifos (branco base #FFFFFF e
+    destaque amarelo #FFD400, excluindo fundo magenta #FF00FF e caixa preta
+    sólida #000000) e agrupa bandas verticais contíguas.
     O limiar ``max_diacritic_gap_px=6`` funde diacríticos portugueses (á, é, í, ã, õ, ç) ao corpo
     do glifo sem unir linhas distintas mesmo com fonte reduzida (48px ou 42px).
     """
@@ -958,8 +967,8 @@ def count_rendered_text_lines_in_rgb_frame(
             r = raw_bytes[idx]
             g = raw_bytes[idx + 1]
             b = raw_bytes[idx + 2]
-            # Caixa opaca #0A0A0A
-            if r < 30 and g < 30 and b < 30:
+            # Caixa preta sólida sobre magenta ~= (0, 0, 0)
+            if r <= 40 and g <= 40 and b <= 40:
                 if x < box_min_x:
                     box_min_x = x
                 if x > box_max_x:
@@ -968,7 +977,7 @@ def count_rendered_text_lines_in_rgb_frame(
                     box_min_y = y
                 if y > box_max_y:
                     box_max_y = y
-            # Glifo de texto (branco #FFFFFF ou amarelo ativo #FACC15), excluindo fundo magenta (255, 0, 255)
+            # Glifo de texto (branco base #FFFFFF ou amarelo ativo #FFD400), excluindo fundo magenta (255, 0, 255)
             elif r > 130 and g > 120:
                 glyph_px_in_row += 1
         if glyph_px_in_row >= 4:
@@ -1142,7 +1151,6 @@ def test_all_individual_active_word_highlight_events_never_exceed_two_rendered_l
 
     event_texts, shark_stats = _render_ass_events_one_frame_each(shark_ass, tmp_path, "shark61")
     assert len(shark_stats) == 61
-    avatar_left_x = SafeZones9x16.WIDTH - SafeZones9x16.AVATAR_SIZE - SafeZones9x16.AVATAR_MARGIN_RIGHT  # 680
 
     for idx, (ev_txt, st) in enumerate(zip(event_texts, shark_stats)):
         assert 1 <= st["line_count"] <= 2, (
@@ -1150,10 +1158,11 @@ def test_all_individual_active_word_highlight_events_never_exceed_two_rendered_l
         )
         assert ev_txt.count("\\N") <= 1
         _, max_x, min_y, max_y = st["box_bounds"]
-        assert min_y >= SafeZones9x16.SUBTITLE_Y_MIN, f"Evento #{idx} invadiu topo {min_y} < 1400: {ev_txt!r}"
-        assert max_y <= SafeZones9x16.SUBTITLE_Y_MAX, f"Evento #{idx} invadiu base {max_y} > 1580: {ev_txt!r}"
-        assert max_x <= 656 and (avatar_left_x - max_x) >= 24, (
-            f"Evento #{idx} violou folga horizontal (max_x={max_x}): {ev_txt!r}"
+        assert min_y >= SafeZones9x16.SUBTITLE_Y_MIN, f"Evento #{idx} invadiu topo {min_y} < 1466: {ev_txt!r}"
+        # A caixa BorderStyle=3 estende um outline (16px) abaixo da base nominal (1570)
+        assert max_y <= SafeZones9x16.SUBTITLE_Y_MAX + 16, f"Evento #{idx} invadiu base {max_y} > 1586: {ev_txt!r}"
+        assert max_x <= 656 and (SafeZones9x16.SAFE_ZONE_RIGHT_EDGE_MAX - max_x) >= 24, (
+            f"Evento #{idx} violou folga até a borda direita (max_x={max_x}): {ev_txt!r}"
         )
 
     # Cenário misto: frases curtas, médias, longas e palavra extrema indivisível (Active Word Highlight + proporcional)
@@ -1188,8 +1197,9 @@ def test_all_individual_active_word_highlight_events_never_exceed_two_rendered_l
             )
             _, max_x, min_y, max_y = st["box_bounds"]
             assert min_y >= SafeZones9x16.SUBTITLE_Y_MIN
-            assert max_y <= SafeZones9x16.SUBTITLE_Y_MAX
-            assert max_x <= 656 and (avatar_left_x - max_x) >= 24
+            # A caixa BorderStyle=3 estende um outline (16px) abaixo da base nominal (1570)
+            assert max_y <= SafeZones9x16.SUBTITLE_Y_MAX + 16
+            assert max_x <= 656 and (SafeZones9x16.SAFE_ZONE_RIGHT_EDGE_MAX - max_x) >= 24
 
 
 

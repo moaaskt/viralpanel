@@ -81,6 +81,12 @@ class PublicationSchema(BaseModel):
     published_at: Optional[datetime] = None
     url: Optional[str] = None
     status: str
+    # Enriquecimento da cadeia Asset -> Script (pode ser None quando o
+    # asset não tem script associado): tema, gancho, voz e avatar.
+    title: Optional[str] = None
+    hook: Optional[str] = None
+    voice: Optional[str] = None
+    avatar: Optional[str] = None
 
 
 class TriggerResponse(BaseModel):

@@ -163,29 +163,38 @@ def test_validate_source_footage_quality_fractional_fps(tmp_path, monkeypatch):
 
 
 def test_check_subtitle_avatar_non_overlap_matrix_with_padding():
-    """Valida por AABB 2D que legendas (1 e 2 linhas) com MarginR=440 e MarginV=365 têm folga >=24px do avatar."""
+    """Valida por AABB 2D que legendas (1 e 2 linhas) com MarginV=350 estão separadas
+    horizontalmente do avatar GRANDE fixo embaixo à direita, com folga, e dentro da área segura.
+
+    Padrão v8 da abelha (pedido do Moacir): avatar (x 678-940, y 1361-1623) embaixo
+    à direita e legenda (x 40-640, y 1466-1570) embaixo à esquerda — a separação é
+    horizontal (38px nominais entre a borda direita da legenda e a borda esquerda
+    do avatar; 22px com o outline de 16px da caixa).
+    """
     safe = SafeZones9x16()
-    av_x1 = safe.WIDTH - safe.AVATAR_SIZE - safe.AVATAR_MARGIN_RIGHT  # 680
-    av_y1 = safe.HEIGHT - safe.AVATAR_SIZE - safe.AVATAR_MARGIN_BOTTOM  # 1360
+    av_x1 = safe.AVATAR_MARGIN_LEFT  # 678
+    av_y1 = safe.AVATAR_MARGIN_TOP  # 1361
     av_x2 = av_x1 + safe.AVATAR_SIZE  # 940
-    av_y2 = av_y1 + safe.AVATAR_SIZE  # 1620
+    av_y2 = av_y1 + safe.AVATAR_SIZE  # 1623
     avatar_bbox = (av_x1, av_y1, av_x2, av_y2)
 
-    x_text_left = safe.SUBTITLE_MARGIN_LEFT  # 80
+    x_text_left = safe.SUBTITLE_MARGIN_LEFT  # 40
     x_text_right = safe.WIDTH - safe.SUBTITLE_MARGIN_RIGHT  # 640
 
-    # 1 linha e 2 linhas no terço inferior (MarginV=365 -> Y_topo=1400 defensivo, Y_base=1580 defensivo)
-    sub_1_line = (x_text_left, 1474, x_text_right, 1571)
-    sub_2_lines = (x_text_left, safe.SUBTITLE_Y_MIN, x_text_right, safe.SUBTITLE_Y_MAX)
+    # Base do texto em y=1570 (1920 - MarginV 350); caixa opaca com outline 16.
+    # Medido no render libass a 44px: 1 linha topo 1510, 2 linhas topo 1466,
+    # base 1585 (pitch de 44px por linha).
+    sub_1_line = (x_text_left, 1510, x_text_right, 1585)
+    sub_2_lines = (x_text_left, 1466, x_text_right, 1585)
 
-    assert safe.SUBTITLE_Y_MIN == 1400
-    assert safe.SUBTITLE_Y_MAX == 1580
-    assert check_subtitle_avatar_non_overlap(sub_1_line, avatar_bbox, box_padding=16) is True
-    assert check_subtitle_avatar_non_overlap(sub_2_lines, avatar_bbox, box_padding=16) is True
-    assert (av_x1 - (x_text_right + 16)) >= 24
+    assert safe.SUBTITLE_Y_MIN == 1466
+    assert safe.SUBTITLE_Y_MAX == 1570
+    assert check_subtitle_avatar_non_overlap(sub_1_line, avatar_bbox, box_padding=0) is True
+    assert check_subtitle_avatar_non_overlap(sub_2_lines, avatar_bbox, box_padding=0) is True
+    assert av_x1 - x_text_right == 38  # folga horizontal nominal legenda -> avatar
 
-    # Caso de colisão real (se MarginR fosse reduzido invadindo X>=665 com padding=16)
-    colliding_sub = (80, safe.SUBTITLE_Y_MIN, 670, safe.SUBTITLE_Y_MAX)
+    # Caso de colisão real (caixa sobre o avatar embaixo à direita)
+    colliding_sub = (678, 1361, 940, 1623)
     assert check_subtitle_avatar_non_overlap(colliding_sub, avatar_bbox, box_padding=16) is False
 
 

@@ -31,6 +31,8 @@ class ZuntoPalette:
     IMPACT_YELLOW: Final[str] = "#FACC15"  # Amarelo de alto impacto (destaques, bordas, ênfases)
     PURE_WHITE: Final[str] = "#FFFFFF"     # Branco puro (texto primário, legendas)
     DARK_NEUTRAL: Final[str] = "#1A1A1A"   # Cinza escuro neutro (cards, detalhes secundários)
+    PURE_BLACK: Final[str] = "#000000"     # Preto puro (caixa de legenda do padrão v8 da abelha, 11/12)
+    MASTER_YELLOW: Final[str] = "#FFD400"  # Amarelo do padrão v8 da abelha, 11/12 (legendas, borda do avatar)
 
 
 @dataclass(frozen=True)
@@ -39,10 +41,20 @@ class ZuntoTypography:
 
     PRIMARY_FONT: Final[str] = "Montserrat"
     FALLBACK_FONT: Final[str] = "DejaVu Sans"
-    SUBTITLE_FONT_SIZE: Final[int] = 64
-    SUBTITLE_MIN_FONT_SIZE: Final[int] = 48
+    # PADRÃO v8 DA ABELHA (aprovado pelo Moacir 11/12, via Coragem; substitui
+    # 06:27, 06:40 e o padrão do tubarão de 50px/3 linhas): legenda 44px,
+    # máx 2 linhas, caixa preta à esquerda x=40-640 (texto 40-640, ~600px),
+    # texto BRANCO com palavra-chave AMARELA, um cartão por frase.
+    # A fonte 44px foi necessária porque a 46px o cartão 2 da abelha
+    # ("Cientistas de Cambridge provaram isso usando água com açúcar") não
+    # cabia em 2 linhas nem com a caixa em 600px (medido no render libass).
+    # A fonte padrão (44px) é maior que o piso (42px): se um trecho não couber
+    # em 2 linhas, a fonte pode cair até 42px — nunca abaixo disso; se nem assim
+    # couber, o trecho é dividido em dois cartões.
+    SUBTITLE_FONT_SIZE: Final[int] = 44
+    SUBTITLE_MIN_FONT_SIZE: Final[int] = 42
     TITLE_FONT_SIZE: Final[int] = 84
-    SUBTITLE_MAX_CHARS_PER_LINE: Final[int] = 28
+    SUBTITLE_MAX_CHARS_PER_LINE: Final[int] = 30  # típico 28–32 conforme o texto a 44px na caixa de 600px; o limite efetivo é a largura medida em pixels
     SUBTITLE_MAX_LINES: Final[int] = 2
 
 
@@ -63,19 +75,42 @@ class SafeZones9x16:
     RIGHT_MARGIN: Final[int] = 140     # Evitar botões de like, comentários, salvar e compartilhar
     LEFT_MARGIN: Final[int] = 48       # Margem lateral esquerda segura base
 
-    # Zonas calibradas de legendas no terço inferior (Phase 13.3)
-    # MarginL=80, MarginR=440 confinam texto em X in [80, 640] e caixa com padding<=656px
-    SUBTITLE_MARGIN_V: Final[int] = 365
-    SUBTITLE_MARGIN_RIGHT: Final[int] = 440
-    SUBTITLE_MARGIN_LEFT: Final[int] = 80
-    SUBTITLE_Y_MIN: Final[int] = 1400
-    SUBTITLE_Y_MAX: Final[int] = 1580
+    # Área segura master TikTok (1080x1920): conteúdo entre x 120-960 e
+    # y 240-1248. A borda direita de qualquer legenda não passa de x=960.
+    # Exceções deliberadas (pedido do Moacir, padrão v8 da abelha 11/12): a
+    # base da legenda (y=1570) e o avatar (x 678-940, y 1361-1623) ficam
+    # ABAIXO da área segura conservadora, na zona de botões/descrição das
+    # redes — o Moacir viu e quer exatamente assim; NÃO subir por conta
+    # própria; se alguma rede cobrir, avisar antes de mudar qualquer medida.
+    # O avatar fica embaixo à DIREITA, GRANDE (262px), e a legenda embaixo à
+    # ESQUERDA.
+    SAFE_ZONE_TOP: Final[int] = 240
+    SAFE_ZONE_BOTTOM: Final[int] = 1248
+    SAFE_ZONE_RIGHT_EDGE_MAX: Final[int] = 960
 
-    # Avatar Reaction: Canto inferior direito livre da coluna de botões (X<=940) e barra (Y<=1620)
-    # Bounding box: X in [680, 940], Y in [1360, 1620]
-    AVATAR_SIZE: Final[int] = 260
-    AVATAR_MARGIN_RIGHT: Final[int] = 140
-    AVATAR_MARGIN_BOTTOM: Final[int] = 300
+    # Zonas calibradas de legendas (padrão v8 da abelha) — caixa preta à
+    # esquerda, texto x=40-640 (~600px), base y=1570, altura máx ~120px
+    # (2 linhas a 44px, medidas no render libass: caixa Y [1466, 1585],
+    # texto Y [1491, 1562] no cartão 2 da abelha). MarginV=350 -> base do
+    # texto em y=1570; caixa opaca (outline 16) em Y ~[1466, 1585] medida no
+    # render (2 linhas), com overhang do outline abaixo da base. Y_MIN/Y_MAX
+    # são os limites nominais da caixa (ver test_branding.py).
+    SUBTITLE_MARGIN_V: Final[int] = 350
+    SUBTITLE_MARGIN_RIGHT: Final[int] = 440
+    SUBTITLE_MARGIN_LEFT: Final[int] = 40
+    SUBTITLE_Y_MIN: Final[int] = 1466
+    SUBTITLE_Y_MAX: Final[int] = 1570
+
+    # Avatar Reaction: fixo, GRANDE 262x262, EMBAIXO à DIREITA — x=678-940,
+    # y=1361-1623, borda 6px #FFD400, circular. Medido no vídeo v8 da abelha:
+    # anel amarelo em x 679-939, y 1360-1621 (a bbox nominal 678-940 /
+    # 1361-1623 cobre o anel com ~1px de folga). Fica à direita da legenda
+    # (que termina em x<=640), com 38px de folga nominal (22px com o outline
+    # de 16px da caixa), e dentro da zona de botões por pedido do Moacir.
+    # Bounding box: X in [678, 940], Y in [1361, 1623].
+    AVATAR_SIZE: Final[int] = 262
+    AVATAR_MARGIN_LEFT: Final[int] = 678
+    AVATAR_MARGIN_TOP: Final[int] = 1361
 
     # Palco Cinematic Backdrop (foreground + plano de fundo desfocado)
     STAGE_FG_Y_TOP: Final[int] = 240

@@ -12,8 +12,14 @@ from viralpanel.studio.voice import (
     MockVoiceSynthesizer,
     PreSynthesizedVoice,
     XTTSVoiceSynthesizer,
+    adjust_word_timestamps_for_pause_compression,
+    compress_long_pauses,
     compute_file_sha256,
+    detect_silences,
     load_and_validate_word_timestamps,
+    probe_duration,
+    trailing_silence_trim_filter,
+    trim_trailing_silence,
 )
 
 
@@ -73,8 +79,10 @@ def test_edge_tts_synthesizer_captures_word_boundary_and_persists_sidecar(tmp_pa
     monkeypatch.setattr(shutil, "which", lambda cmd: "ffmpeg")
 
     def fake_run(cmd, *args, **kwargs):
-        out_path = Path(cmd[-1])
-        out_path.write_bytes(b"RIFFFAKEWAVEHEADER_FOR_TEST")
+        # A compressão de pausas chama silencedetect com saída "-" (não é arquivo).
+        if cmd[-1] != "-":
+            out_path = Path(cmd[-1])
+            out_path.write_bytes(b"RIFFFAKEWAVEHEADER_FOR_TEST")
         return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
@@ -339,6 +347,11 @@ def test_fallback_voice_synthesizer_blocks_mock_when_mock_mode_false(tmp_path, m
 
     monkeypatch.setattr("edge_tts.Communicate", FailingCommunicate)
 
+    def _failing_direct(*args, **kwargs):
+        raise RuntimeError("Edge-TTS direto unreachable in production")
+
+    monkeypatch.setattr("viralpanel.studio.edge_ws.synthesize_edge_tts", _failing_direct)
+
     chain = FallbackVoiceSynthesizer()
     assert not any(isinstance(s, MockVoiceSynthesizer) for s in chain.synthesizers)
 
@@ -361,3 +374,164 @@ def test_fallback_voice_synthesizer_includes_mock_when_mock_mode_true(tmp_path, 
 
 
 
+
+
+def _make_pause_wav(path: Path, segments: list[tuple[str, float]]) -> None:
+    """Monta um WAV sintético a partir de trechos ('sine'|'silence', segundos)."""
+    inputs: list[str] = []
+    for kind, duration in segments:
+        if kind == "sine":
+            inputs += ["-f", "lavfi", "-i", f"sine=frequency=440:sample_rate=44100:duration={duration}"]
+        else:
+            inputs += ["-f", "lavfi", "-i", f"anullsrc=r=44100:cl=mono:d={duration}"]
+    n = len(segments)
+    concat = "".join(f"[{i}:a]" for i in range(n)) + f"concat=n={n}:v=0:a=1"
+    subprocess.run(
+        ["ffmpeg", "-y", *inputs, "-filter_complex", concat, str(path)],
+        check=True, capture_output=True,
+    )
+
+
+def test_detect_silences_finds_internal_pauses(tmp_path):
+    """Detecta as pausas internas de um WAV sintético com os intervalos certos."""
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("FFmpeg não disponível")
+    wav_path = tmp_path / "pauses.wav"
+    _make_pause_wav(wav_path, [("sine", 1.0), ("silence", 0.9), ("sine", 1.0), ("silence", 0.9), ("sine", 1.0)])
+    assert probe_duration(wav_path) == pytest.approx(4.8, abs=0.05)
+    silences = detect_silences(wav_path)
+    assert len(silences) == 2
+    assert silences[0][0] == pytest.approx(1.0, abs=0.08)
+    assert silences[0][1] == pytest.approx(1.9, abs=0.08)
+    assert silences[1][0] == pytest.approx(2.9, abs=0.08)
+    assert silences[1][1] == pytest.approx(3.8, abs=0.08)
+
+
+def test_adjust_word_timestamps_for_pause_compression():
+    """Desloca timestamps: palavras após cada pausa longa perdem o excedente cortado."""
+    words = [
+        {"word": "um", "start": 0.2, "end": 0.8, "duration": 0.6},
+        {"word": "dois", "start": 2.1, "end": 2.7, "duration": 0.6},
+        {"word": "três", "start": 4.0, "end": 4.6, "duration": 0.6},
+    ]
+    adjusted = adjust_word_timestamps_for_pause_compression(words, [(1.0, 1.9), (2.9, 3.8)])
+    assert adjusted[0]["start"] == pytest.approx(0.2, abs=0.01)
+    assert adjusted[0]["end"] == pytest.approx(0.8, abs=0.01)
+    assert adjusted[1]["start"] == pytest.approx(1.5, abs=0.01)
+    assert adjusted[1]["end"] == pytest.approx(2.1, abs=0.01)
+    assert adjusted[2]["start"] == pytest.approx(2.8, abs=0.01)
+    assert adjusted[2]["end"] == pytest.approx(3.4, abs=0.01)
+    # Palavras continuam ordenadas e sem sobreposição.
+    assert adjusted[0]["end"] <= adjusted[1]["start"] <= adjusted[1]["end"] <= adjusted[2]["start"]
+
+
+def test_compress_long_pauses_caps_internal_silences_and_shifts_timestamps(tmp_path):
+    """Regra Coragem: duas pausas de 0,9s viram 0,3s; duração 4,8s -> ~3,6s e
+    os timestamps das palavras após cada pausa deslocam junto."""
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("FFmpeg não disponível")
+    wav_path = tmp_path / "long_pauses.wav"
+    _make_pause_wav(wav_path, [("sine", 1.0), ("silence", 0.9), ("sine", 1.0), ("silence", 0.9), ("sine", 1.0)])
+    words = [
+        {"word": "um", "start": 0.2, "end": 0.8, "duration": 0.6},
+        {"word": "dois", "start": 2.1, "end": 2.7, "duration": 0.6},
+        {"word": "três", "start": 4.0, "end": 4.6, "duration": 0.6},
+    ]
+    new_duration, adjusted = compress_long_pauses(wav_path, words)
+    assert new_duration == pytest.approx(3.6, abs=0.1)
+    assert adjusted is not None
+    assert adjusted[0]["start"] == pytest.approx(0.2, abs=0.08)
+    assert adjusted[1]["start"] == pytest.approx(1.5, abs=0.08)
+    assert adjusted[1]["end"] == pytest.approx(2.1, abs=0.08)
+    assert adjusted[2]["start"] == pytest.approx(2.8, abs=0.08)
+    assert adjusted[2]["end"] == pytest.approx(3.4, abs=0.08)
+    # O áudio comprimido de fato tem as pausas curtas.
+    assert detect_silences(wav_path) == [] or all(
+        (e - s) <= 0.35 for (s, e) in detect_silences(wav_path)
+    )
+
+
+def test_compress_long_pauses_keeps_short_silences(tmp_path):
+    """Pausas de até 0,3s (respiração natural) não são tocadas."""
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("FFmpeg não disponível")
+    wav_path = tmp_path / "short_pauses.wav"
+    _make_pause_wav(wav_path, [("sine", 1.0), ("silence", 0.2), ("sine", 1.0)])
+    words = [
+        {"word": "um", "start": 0.2, "end": 0.8, "duration": 0.6},
+        {"word": "dois", "start": 1.4, "end": 1.9, "duration": 0.5},
+    ]
+    before = probe_duration(wav_path)
+    new_duration, adjusted = compress_long_pauses(wav_path, words)
+    assert new_duration == pytest.approx(before, abs=0.05)
+    assert adjusted == words
+    """Regra 2: WAV com 1s de seno + 1.5s de silêncio final é aparado para ~1.0-1.2s;
+    o início do áudio não é tocado (primeiros 0.5s idênticos antes/depois)."""
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("FFmpeg não disponível")
+    wav_path = tmp_path / "trailing.wav"
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-f", "lavfi",
+            "-i", "sine=frequency=440:sample_rate=44100:duration=1.0",
+            "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono:d=1.5",
+            "-filter_complex", "[0:a][1:a]concat=n=2:v=0:a=1",
+            str(wav_path),
+        ],
+        check=True, capture_output=True,
+    )
+    assert probe_duration(wav_path) == pytest.approx(2.5, abs=0.05)
+
+    def _head_bytes(path: Path) -> bytes:
+        out = tmp_path / f"head_{path.stem}.raw"
+        subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-i", str(path), "-t", "0.5",
+             "-f", "s16le", "-ac", "1", "-ar", "44100", str(out)],
+            check=True, capture_output=True,
+        )
+        return out.read_bytes()
+
+    head_before = _head_bytes(wav_path)
+    new_duration = trim_trailing_silence(wav_path)
+    assert 1.0 <= new_duration <= 1.2, f"Duração após aparo: {new_duration}"
+    assert _head_bytes(wav_path) == head_before
+
+
+def test_trim_trailing_silence_keeps_audio_without_trailing_silence(tmp_path):
+    """Regra 2: WAV sem silêncio final não é encurtado pelo aparo."""
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("FFmpeg não disponível")
+    wav_path = tmp_path / "no_trailing.wav"
+    subprocess.run(
+        ["ffmpeg", "-y", "-f", "lavfi",
+         "-i", "sine=frequency=440:sample_rate=44100:duration=1.0",
+         "-c:a", "pcm_s16le", str(wav_path)],
+        check=True, capture_output=True,
+    )
+    assert trim_trailing_silence(wav_path) == pytest.approx(1.0, abs=0.05)
+
+
+def test_trim_trailing_silence_on_real_moon_narration(tmp_path):
+    """Regra 2 (real): narração da Lua (Edge-TTS, 21.744s) aparada — sempre numa
+    CÓPIA, nunca no original. O silêncio final (~0.77s) é cortado; o silêncio
+    interno do meio da narração (~18.7s) é preservado."""
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("FFmpeg não disponível")
+    src = Path.home() / "workspace" / "tmp-zunto-lua-run" / "narration.wav"
+    if not src.exists():
+        pytest.skip("Narração real da Lua não disponível neste ambiente")
+    wav_path = tmp_path / "lua_narration.wav"
+    shutil.copy2(src, wav_path)
+    before = probe_duration(wav_path)
+    assert before == pytest.approx(21.744, abs=0.05)
+    after = trim_trailing_silence(wav_path)
+    assert 20.9 <= after <= 21.2, f"Duração após aparo: {after} (antes: {before})"
+    assert before - after >= 0.5
+    assert src.stat().st_size == 1043790, "Original da Lua não pode ser alterado"
+
+
+def test_trailing_silence_trim_filter_format():
+    """Regra 2: o filtro usa areverse + silenceremove no início do reverso."""
+    assert trailing_silence_trim_filter() == (
+        "areverse,silenceremove=start_periods=1:start_threshold=-50dB:start_silence=0.1,areverse"
+    )

@@ -192,6 +192,31 @@ def test_persistent_hard_subs_rejected(tmp_path: Path) -> None:
     assert result.error is None
 
 
+def test_top_positioned_hard_subs_rejected(tmp_path: Path) -> None:
+    video = tmp_path / "source.mp4"
+    video.write_bytes(b"video")
+
+    # 11 of 12 frames (91.7% >= 35%) have hardcoded subtitles at top (y=0.13)
+    per_frame = [
+        [OcrDetection(text="pertinho da borda", confidence=0.88, y_center_norm=0.13)]
+        if i != 5
+        else []
+        for i in range(12)
+    ]
+
+    gate = SourceVisualQualityGate(ocr_engine=_StubOcrEngine(per_frame))
+    with (
+        patch.object(SourceVisualQualityGate, "_probe_duration", return_value=168.6),
+        patch.object(SourceVisualQualityGate, "_extract_frame", _fake_extract_factory()),
+    ):
+        result = gate.evaluate(video)
+
+    assert result.approved is False
+    assert result.reason == "hard_subs"
+    assert result.metrics["subtitle_frames"] == 11
+    assert result.error is None
+
+
 def test_persistent_watermark_rejected(tmp_path: Path) -> None:
     video = tmp_path / "source.mp4"
     video.write_bytes(b"video")

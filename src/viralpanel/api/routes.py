@@ -5,7 +5,7 @@ import hmac
 import json
 import threading
 from typing import List, Optional
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
 import redis
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -24,11 +24,50 @@ from viralpanel.config import get_settings
 from viralpanel.database import get_db_session
 from viralpanel.idempotency import IdempotencyManager
 from viralpanel.models import Asset, PipelineRun, Publication, Script, SourceVideo
+from viralpanel.observability.pagination import (
+    TOTAL_COUNT_HEADER,
+    apply_list_query,
+    resolve_list_query,
+)
+from viralpanel.observability.service import enrich_publication
+from viralpanel.stale_runs import mark_stale_runs_failed
 from viralpanel.publishing.service import PublishingService
 from viralpanel.telegram.client import MockTelegramClient, TelegramClient
 from viralpanel.telegram.service import SupervisionService
 
 router = APIRouter()
+
+#: Ordenações aceitas por lista (nome -> colunas; a primeira é a
+#: principal, as demais são desempates fixos decrescentes).
+RUN_SORTS = {
+    "id": (PipelineRun.id,),
+    "started_at": (PipelineRun.started_at,),
+    "status": (PipelineRun.status, PipelineRun.started_at.desc()),
+    "stage": (PipelineRun.stage, PipelineRun.started_at.desc()),
+    "duration_seconds": (PipelineRun.duration_seconds,),
+}
+VIDEO_SORTS = {
+    "score": (SourceVideo.score, SourceVideo.collected_at.desc()),
+    "collected_at": (SourceVideo.collected_at,),
+    "status": (SourceVideo.status, SourceVideo.collected_at.desc()),
+    "id": (SourceVideo.id,),
+}
+SCRIPT_SORTS = {
+    "created_at": (Script.created_at,),
+    "version": (Script.version,),
+    "id": (Script.id,),
+}
+PUBLICATION_SORTS = {
+    "published_at": (Publication.published_at,),
+    "status": (Publication.status, Publication.published_at.desc()),
+    "platform": (Publication.platform, Publication.published_at.desc()),
+    "id": (Publication.id,),
+}
+ASSET_SORTS = {
+    "created_at": (Asset.created_at,),
+    "asset_type": (Asset.asset_type,),
+    "id": (Asset.id,),
+}
 
 _redis_clients: dict[str, redis.Redis] = {}
 _redis_clients_lock = threading.Lock()
@@ -159,18 +198,40 @@ def get_stats(db: Session = Depends(get_db_session)) -> StatsResponse:
 
 @router.get("/runs", response_model=List[PipelineRunSchema])
 def list_runs(
+    response: Response,
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
+    page: int | None = Query(default=None, ge=1),
+    page_size: int | None = Query(default=None, ge=1, le=100),
+    sort_by: str | None = Query(default=None),
+    sort_dir: str = Query(default="desc"),
+    status_filter: Optional[str] = Query(default=None, alias="status"),
     db: Session = Depends(get_db_session),
 ) -> List[PipelineRun]:
-    """List execution pipeline runs ordered by start time desc."""
-    stmt = (
-        select(PipelineRun)
-        .order_by(PipelineRun.started_at.desc())
-        .offset(offset)
-        .limit(limit)
+    """List execution pipeline runs ordered by start time desc.
+
+    Antes de listar, reconcilia runs travadas (sem progresso há mais de
+    30 min): elas passam a aparecer como falha com o motivo, em vez de
+    ficarem "Em Andamento" para sempre. O total vai no header
+    ``X-Total-Count``.
+    """
+    mark_stale_runs_failed(db)
+    list_query = resolve_list_query(
+        page=page,
+        page_size=page_size,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+        limit=limit,
+        offset=offset,
+        allowed_sorts=RUN_SORTS,
+        default_sort="started_at",
     )
-    return list(db.scalars(stmt).all())
+    stmt = select(PipelineRun)
+    if status_filter:
+        stmt = stmt.where(PipelineRun.status == status_filter)
+    rows, total = apply_list_query(db, stmt, list_query)
+    response.headers[TOTAL_COUNT_HEADER] = str(total)
+    return rows
 
 
 @router.get("/runs/{run_id}", response_model=PipelineRunSchema)
@@ -186,9 +247,16 @@ def get_run(run_id: str, db: Session = Depends(get_db_session)) -> PipelineRun:
 
 
 @router.post("/runs/trigger", response_model=TriggerResponse)
-def trigger_pipeline() -> TriggerResponse:
-    """Trigger the daily automation pipeline manually via Celery."""
+def trigger_pipeline(db: Session = Depends(get_db_session)) -> TriggerResponse:
+    """Trigger the daily automation pipeline manually via Celery.
+
+    Antes de disparar, reconcilia runs travadas, para o novo disparo
+    começar limpo (a run antiga morta não fica "Em Andamento" ao lado).
+    Usa a sessão injetada (mesmo padrão dos outros endpoints) para o
+    teste não depender do banco real.
+    """
     try:
+        mark_stale_runs_failed(db)
         from viralpanel.tasks import trigger_daily_pipeline
         task = trigger_daily_pipeline.delay()
         return TriggerResponse(
@@ -204,69 +272,141 @@ def trigger_pipeline() -> TriggerResponse:
 
 @router.get("/videos", response_model=List[SourceVideoSchema])
 def list_videos(
+    response: Response,
     limit: int = Query(30, ge=1, le=100),
     offset: int = Query(0, ge=0),
+    page: int | None = Query(default=None, ge=1),
+    page_size: int | None = Query(default=None, ge=1, le=100),
+    sort_by: str | None = Query(default=None),
+    sort_dir: str = Query(default="desc"),
     status_filter: Optional[str] = Query(None, alias="status"),
     db: Session = Depends(get_db_session),
 ) -> List[SourceVideo]:
     """List discovered source videos."""
+    list_query = resolve_list_query(
+        page=page,
+        page_size=page_size,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+        limit=limit,
+        offset=offset,
+        allowed_sorts=VIDEO_SORTS,
+        default_sort="score",
+    )
     stmt = select(SourceVideo)
     if status_filter:
         stmt = stmt.where(SourceVideo.status == status_filter)
-    stmt = stmt.order_by(SourceVideo.score.desc().nullslast(), SourceVideo.collected_at.desc())
-    stmt = stmt.offset(offset).limit(limit)
-    return list(db.scalars(stmt).all())
+    rows, total = apply_list_query(db, stmt, list_query)
+    response.headers[TOTAL_COUNT_HEADER] = str(total)
+    return rows
 
 
 @router.get("/scripts", response_model=List[ScriptSchema])
 def list_scripts(
+    response: Response,
     source_video_id: Optional[str] = Query(None),
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
+    page: int | None = Query(default=None, ge=1),
+    page_size: int | None = Query(default=None, ge=1, le=100),
+    sort_by: str | None = Query(default=None),
+    sort_dir: str = Query(default="desc"),
     db: Session = Depends(get_db_session),
 ) -> List[Script]:
     """List generated scripts."""
+    list_query = resolve_list_query(
+        page=page,
+        page_size=page_size,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+        limit=limit,
+        offset=offset,
+        allowed_sorts=SCRIPT_SORTS,
+        default_sort="created_at",
+    )
     stmt = select(Script)
     if source_video_id:
         stmt = stmt.where(Script.source_video_id == source_video_id)
-    stmt = stmt.order_by(Script.created_at.desc()).offset(offset).limit(limit)
-    return list(db.scalars(stmt).all())
+    rows, total = apply_list_query(db, stmt, list_query)
+    response.headers[TOTAL_COUNT_HEADER] = str(total)
+    return rows
 
 
 @router.get("/publications", response_model=List[PublicationSchema])
 def list_publications(
+    response: Response,
     asset_id: Optional[str] = Query(None),
     platform: Optional[str] = Query(None),
+    status_filter: Optional[str] = Query(default=None, alias="status"),
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
+    page: int | None = Query(default=None, ge=1),
+    page_size: int | None = Query(default=None, ge=1, le=100),
+    sort_by: str | None = Query(default=None),
+    sort_dir: str = Query(default="desc"),
     db: Session = Depends(get_db_session),
-) -> List[Publication]:
-    """List publications and schedules."""
+) -> List[PublicationSchema]:
+    """List publications and schedules.
+
+    Enriquece cada linha com tema, gancho, voz e avatar da cadeia
+    Asset -> Script, para a tela de Publicações espelhar o histórico
+    real (inclusive vídeos postados fora do pipeline, via backfill).
+    O total vai no header ``X-Total-Count``.
+    """
+    list_query = resolve_list_query(
+        page=page,
+        page_size=page_size,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+        limit=limit,
+        offset=offset,
+        allowed_sorts=PUBLICATION_SORTS,
+        default_sort="published_at",
+    )
     stmt = select(Publication)
     if asset_id:
         stmt = stmt.where(Publication.asset_id == asset_id)
     if platform:
         stmt = stmt.where(Publication.platform == platform)
-    stmt = stmt.order_by(Publication.published_at.desc().nullslast()).offset(offset).limit(limit)
-    return list(db.scalars(stmt).all())
+    if status_filter:
+        stmt = stmt.where(Publication.status == status_filter)
+    rows, total = apply_list_query(db, stmt, list_query)
+    response.headers[TOTAL_COUNT_HEADER] = str(total)
+    return [enrich_publication(db, pub) for pub in rows]
 
 
 @router.get("/assets", response_model=List[AssetSchema])
 def list_assets(
+    response: Response,
     script_id: Optional[str] = Query(None),
     asset_type: Optional[str] = Query(None),
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
+    page: int | None = Query(default=None, ge=1),
+    page_size: int | None = Query(default=None, ge=1, le=100),
+    sort_by: str | None = Query(default=None),
+    sort_dir: str = Query(default="desc"),
     db: Session = Depends(get_db_session),
 ) -> List[Asset]:
     """List generated assets (audio, avatar, final video)."""
+    list_query = resolve_list_query(
+        page=page,
+        page_size=page_size,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+        limit=limit,
+        offset=offset,
+        allowed_sorts=ASSET_SORTS,
+        default_sort="created_at",
+    )
     stmt = select(Asset)
     if script_id:
         stmt = stmt.where(Asset.script_id == script_id)
     if asset_type:
         stmt = stmt.where(Asset.asset_type == asset_type)
-    stmt = stmt.order_by(Asset.created_at.desc()).offset(offset).limit(limit)
-    return list(db.scalars(stmt).all())
+    rows, total = apply_list_query(db, stmt, list_query)
+    response.headers[TOTAL_COUNT_HEADER] = str(total)
+    return rows
 
 
 @router.post("/telegram/webhook")

@@ -509,12 +509,13 @@ class MediaQualityValidator:
         1. Que toda a região externa ao círculo do avatar dentro da sua bounding box
            (4 cantos de linha de base + malha distribuída de pontos em múltiplos ângulos e raios)
            preserva o fundo esperado (sem caixa opaca branca/preta nem defeitos parciais localizados).
-        2. Que o contorno circular do avatar apresenta o amarelo oficial ZUNTO! (#FACC15).
+        2. Que o contorno circular do avatar apresenta o amarelo do
+           padrão v8 da abelha (#FFD400).
 
         Critério objetivo de transparência externa:
         - Bounding box do avatar em 1080x1920 derivada de SafeZones9x16
-          (X in [680, 940], Y in [1360, 1620], centro (cx=810, cy=1490), raio=130).
-        - Tolerância por canal / distância: cada ponto amostrado externo ao círculo (hypot >= radius + 5.0)
+          (X in [678, 940], Y in [1361, 1623], centro (cx=809, cy=1492), raio=131).
+        - Tolerância por canal / distância: cada ponto amostrado externo ao círculo (hypot >= radius + 12.0)
           deve ter diferença máxima por canal <= `tolerance` em relação a `expected_bg_rgb`.
         """
         resolved = Path(video_path).resolve()
@@ -565,13 +566,13 @@ class MediaQualityValidator:
             idx = (y * width + x) * 3
             return raw[idx], raw[idx + 1], raw[idx + 2]
 
-        box_x0 = width - SafeZones9x16.AVATAR_SIZE - SafeZones9x16.AVATAR_MARGIN_RIGHT  # 680
-        box_y0 = height - SafeZones9x16.AVATAR_SIZE - SafeZones9x16.AVATAR_MARGIN_BOTTOM  # 1360
+        box_x0 = SafeZones9x16.AVATAR_MARGIN_LEFT  # 678
+        box_y0 = SafeZones9x16.AVATAR_MARGIN_TOP  # 1361
         box_x1 = box_x0 + SafeZones9x16.AVATAR_SIZE  # 940
-        box_y1 = box_y0 + SafeZones9x16.AVATAR_SIZE  # 1620
-        cx = box_x0 + SafeZones9x16.AVATAR_SIZE // 2  # 810
-        cy = box_y0 + SafeZones9x16.AVATAR_SIZE // 2  # 1490
-        radius = SafeZones9x16.AVATAR_SIZE / 2.0  # 130.0
+        box_y1 = box_y0 + SafeZones9x16.AVATAR_SIZE  # 1623
+        cx = box_x0 + SafeZones9x16.AVATAR_SIZE // 2  # 809
+        cy = box_y0 + SafeZones9x16.AVATAR_SIZE // 2  # 1492
+        radius = SafeZones9x16.AVATAR_SIZE / 2.0  # 131.0
 
         # 1. Os 4 cantos obrigatórios de linha de base (dentro da bounding box, fora do círculo)
         corner_points: dict[str, tuple[int, int]] = {
@@ -582,12 +583,15 @@ class MediaQualityValidator:
         }
 
         # 2. Malha distribuída por toda a região externa ao círculo dentro da bounding box
-        # (hypot >= radius + 5.0 para evitar a zona de anti-aliasing da borda e subsampling 4:2:0)
+        # (hypot >= radius + 12.0: o ringing de croma do yuv420p ao redor do anel amarelo
+        # estende ~11px além da borda do círculo — medido no frame composto —, então
+        # amostrar a partir de radius+12 evita falsos positivos sem perder defeitos
+        # reais de opacidade, que são espacialmente extensos)
         distributed_points: list[tuple[int, int]] = []
         for y in range(box_y0 + 3, box_y1 - 2, 12):
             for x in range(box_x0 + 3, box_x1 - 2, 12):
                 dist = math.hypot(x - cx, y - cy)
-                if dist >= radius + 5.0:
+                if dist >= radius + 12.0:
                     distributed_points.append((x, y))
 
         errors: list[str] = []
@@ -623,7 +627,7 @@ class MediaQualityValidator:
                 f"Detectada opacidade/defeito localizado em {len(failed_distributed)} ponto(s) distribuído(s) na região externa ao círculo. Exemplos: {sample_Preview}"
             )
 
-        # 3. Verificação da borda amarela ZUNTO! (#FACC15 -> R=250, G=204, B=21)
+        # 3. Verificação da borda amarela (#FFD400 -> R=255, G=212, B=0)
         # Amostra raios relativos ao raio calibrado no arco superior/lateral (avatar estático sem ondas sonoras)
         border_angles_deg = [-90, -45, 0, -135, 180]
         border_samples: dict[str, tuple[int, int, int]] = {}
@@ -646,13 +650,13 @@ class MediaQualityValidator:
                 if cand_rgb[0] + cand_rgb[1] > best_rgb[0] + best_rgb[1]:
                     best_rgb = cand_rgb
             border_samples[f"angle_{angle_deg}"] = best_rgb
-            # Verifica assinatura cromática do amarelo #FACC15 (R alto, G alto, B baixo)
+            # Verifica assinatura cromática do amarelo #FFD400 (R alto, G alto, B baixo)
             if best_rgb[0] >= 160 and best_rgb[1] >= 125 and best_rgb[2] <= 110 and (best_rgb[0] - best_rgb[2]) >= 80:
                 yellow_detected_count += 1
 
         if yellow_detected_count < 3:
             errors.append(
-                f"Contorno amarelo ZUNTO! (#FACC15) não detectado na borda circular do avatar: amostras={border_samples}"
+                f"Contorno amarelo (#FFD400) não detectado na borda circular do avatar: amostras={border_samples}"
             )
 
         details = {

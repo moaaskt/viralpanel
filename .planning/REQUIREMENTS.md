@@ -1,7 +1,7 @@
 # Requirements: Milestone v1.3 — Autonomous Publishing & Production Hardening
 
 **Defined:** 2026-12-02  
-**Core Value:** Completar o ciclo autônomo supervisionado com publicação oficial nas 3 plataformas (TikTok, Instagram Reels, YouTube Shorts), Bot Telegram interativo, ciclo de vida de assets (`Migration 003`) e resiliência multi-worker.
+**Core Value:** Completar o ciclo autônomo supervisionado com publicação oficial nas plataformas configuradas (TikTok, Instagram Reels, Facebook Pages Reels, YouTube Shorts), Bot Telegram interativo, ciclo de vida de assets (`Migration 003`) e resiliência multi-worker.
 
 ---
 
@@ -19,7 +19,7 @@
 ### Supervisão Telegram & Publicação Oficial (`PUB`)
 - [x] **PUB-01:** Bot Telegram interativo (webhook ou polling `getUpdates`) processando callbacks humanos reais de aprovação/rejeição com preview de vídeo antes da publicação.
 - [x] **PUB-02 (`F-02`):** Publicação oficial com upload binário em chunks na **TikTok Content Posting API v2**, resumable upload na **Meta Graph API v21.0** (Instagram Reels) e OAuth 2.0 token refresh + stream multipart na **YouTube Data API v3**, com aprovação granular por plataforma.
-- [ ] **PUB-03:** Homologação E2E supervisionada com aprovação via Telegram e registro de `Publication`s no PostgreSQL.
+- [ ] **PUB-03:** Homologação E2E supervisionada com aprovação via Telegram e publicação oficial em qualquer plataforma social configurada no `.env` (incluindo **Facebook Pages Reels**, TikTok, Instagram Reels e YouTube Shorts), com registro e auditoria completa de `PipelineRun` e `Publication`s no PostgreSQL 16.
 
 ---
 

@@ -17,3 +17,10 @@ frontend-chakra-backup/
 cookies/*.txt
 cookies/*.json
 
+celerybeat-schedule
+celerybeat-schedule-shm
+celerybeat-schedule-wal
+docker
+clear
+viralpanel.rar
+viralpanel-developer.bundle

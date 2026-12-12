@@ -160,6 +160,258 @@ def probe_duration(media_path: Path) -> float:
     return float(data.get("format", {}).get("duration", 0.0))
 
 
+# Regra Zunto (2026-12-11): o vídeo termina quando a narração termina — sem
+# silêncio final. O filtro inverte o áudio, apara o silêncio do início (que é
+# o FIM do original) e inverte de volta. O início do áudio não é tocado, então
+# os word timestamps da narração continuam válidos.
+TRAILING_SILENCE_THRESHOLD_DB: int = -50
+TRAILING_SILENCE_KEEP_SEC: float = 0.1
+
+
+def trailing_silence_trim_filter(
+    threshold_db: int = TRAILING_SILENCE_THRESHOLD_DB,
+    keep_sec: float = TRAILING_SILENCE_KEEP_SEC,
+) -> str:
+    """Filtro FFmpeg que apara o silêncio do FIM do áudio (mantém ~keep_sec)."""
+    return (
+        "areverse,"
+        f"silenceremove=start_periods=1:start_threshold={threshold_db}dB:start_silence={keep_sec},"
+        "areverse"
+    )
+
+
+def trim_trailing_silence(
+    audio_path: Path,
+    threshold_db: int = TRAILING_SILENCE_THRESHOLD_DB,
+    keep_sec: float = TRAILING_SILENCE_KEEP_SEC,
+) -> float:
+    """Apara o silêncio final de um arquivo de áudio in-place via FFmpeg.
+
+    Retorna a nova duração em segundos. Levanta RuntimeError se o FFmpeg não
+    estiver disponível ou se o áudio ficar vazio (todo silêncio).
+    """
+    audio_path = Path(audio_path)
+    if shutil.which("ffmpeg") is None:
+        raise RuntimeError("FFmpeg é obrigatório para aparar o silêncio final.")
+    tmp_path = audio_path.with_suffix(".trim.temp.wav")
+    try:
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-i",
+                str(audio_path),
+                "-af",
+                trailing_silence_trim_filter(threshold_db, keep_sec),
+                str(tmp_path),
+            ],
+            check=True,
+            capture_output=True,
+            timeout=60,
+        )
+        shutil.move(str(tmp_path), str(audio_path))
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+    duration = probe_duration(audio_path)
+    if duration <= 0.0:
+        raise RuntimeError(f"Áudio ficou vazio após aparar o silêncio final: {audio_path}")
+    return duration
+
+
+# Regra Coragem (2026-12-11): pausas na narração são só respiração natural —
+# no máximo MAX_INTERNAL_PAUSE_SEC. Silêncios internos maiores são comprimidos
+# para esse teto e os word timestamps são deslocados junto, para as legendas
+# continuarem sincronizadas. O silêncio final já é tratado por
+# trim_trailing_silence (0,1s) e não entra aqui.
+MAX_INTERNAL_PAUSE_SEC: float = 0.3
+PAUSE_DETECT_THRESHOLD_DB: int = -50
+PAUSE_DETECT_MIN_DURATION_SEC: float = 0.3
+
+
+def detect_silences(
+    audio_path: Path,
+    threshold_db: int = PAUSE_DETECT_THRESHOLD_DB,
+    min_duration: float = PAUSE_DETECT_MIN_DURATION_SEC,
+) -> list[tuple[float, float]]:
+    """Detecta intervalos de silêncio com ffmpeg silencedetect.
+
+    Retorna [(start, end), ...] em segundos. Um silêncio que segue até o fim
+    do arquivo é fechado com a duração total do áudio.
+    """
+    audio_path = Path(audio_path)
+    if shutil.which("ffmpeg") is None:
+        raise RuntimeError("FFmpeg é obrigatório para detectar silêncios.")
+    proc = subprocess.run(
+        [
+            "ffmpeg",
+            "-i",
+            str(audio_path),
+            "-af",
+            f"silencedetect=noise={threshold_db}dB:d={min_duration}",
+            "-f",
+            "null",
+            "-",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    silences: list[tuple[float, float]] = []
+    pending_start: float | None = None
+    for line in (proc.stderr or "").splitlines():
+        line = line.strip()
+        if "silence_start:" in line:
+            try:
+                pending_start = float(line.split("silence_start:", 1)[1].strip())
+            except ValueError:
+                pending_start = None
+        elif "silence_end:" in line and pending_start is not None:
+            try:
+                end = float(line.split("silence_end:", 1)[1].split("|")[0].strip())
+            except ValueError:
+                pending_start = None
+                continue
+            if end > pending_start:
+                silences.append((pending_start, end))
+            pending_start = None
+    if pending_start is not None:
+        total = probe_duration(audio_path)
+        if total > pending_start:
+            silences.append((pending_start, total))
+    return silences
+
+
+def _removed_before(t: float, silences: list[tuple[float, float]], keep_sec: float) -> float:
+    """Quanto de silêncio comprimido existe antes do instante ``t``.
+
+    De cada silêncio [a, b] mantém-se só o trecho [a, a+keep_sec]; o resto é
+    removido. Para um instante dentro de um silêncio, conta só a parte dele
+    que já passou do teto.
+    """
+    removed = 0.0
+    for start, end in silences:
+        if start >= t:
+            break
+        removed += max(0.0, min(end, t) - (start + keep_sec))
+    return removed
+
+
+def adjust_word_timestamps_for_pause_compression(
+    words: list[dict],
+    silences: list[tuple[float, float]],
+    keep_sec: float = MAX_INTERNAL_PAUSE_SEC,
+) -> list[dict]:
+    """Desloca word timestamps conforme os silêncios comprimidos.
+
+    Cada timestamp perde o total de silêncio removido antes dele. Palavras
+    nunca caem dentro de um silêncio (não há fala neles); o clamp garante
+    start <= end e ordem monotônica.
+    """
+    adjusted: list[dict] = []
+    last_end = 0.0
+    for word in words:
+        start = max(0.0, float(word["start"]) - _removed_before(float(word["start"]), silences, keep_sec))
+        end = max(start, float(word["end"]) - _removed_before(float(word["end"]), silences, keep_sec))
+        start = max(last_end, start)
+        end = max(start, end)
+        new_word = dict(word)
+        new_word["start"] = round(start, 4)
+        new_word["end"] = round(end, 4)
+        if "duration" in new_word:
+            new_word["duration"] = round(max(0.0, end - start), 4)
+        adjusted.append(new_word)
+        last_end = end
+    return adjusted
+
+
+def compress_long_pauses(
+    audio_path: Path,
+    words: list[dict] | None = None,
+    max_pause_sec: float = MAX_INTERNAL_PAUSE_SEC,
+    threshold_db: int = PAUSE_DETECT_THRESHOLD_DB,
+) -> tuple[float, list[dict] | None]:
+    """Comprime silêncios internos maiores que ``max_pause_sec`` para esse teto, in-place.
+
+    Mantém os primeiros ``max_pause_sec`` de cada pausa (respiração natural) e
+    remove o resto, com o mesmo corte aplicado ao áudio. Retorna
+    (nova_duração, timestamps_ajustados). Sem pausas longas, não reescreve o
+    arquivo e devolve os timestamps intactos. Levanta RuntimeError se o
+    FFmpeg não estiver disponível ou o áudio ficar vazio.
+    """
+    audio_path = Path(audio_path)
+    if shutil.which("ffmpeg") is None:
+        raise RuntimeError("FFmpeg é obrigatório para comprimir pausas longas.")
+    duration = probe_duration(audio_path)
+    if duration <= 0.0:
+        raise RuntimeError(f"Áudio vazio ou inválido: {audio_path}")
+    silences = detect_silences(audio_path, threshold_db=threshold_db, min_duration=max_pause_sec)
+    long_silences = [(s, e) for (s, e) in silences if (e - s) > max_pause_sec]
+    if not long_silences:
+        return duration, words
+
+    # Segmentos a manter: [0, a1+tet] [b1, a2+tet] ... [bn, fim].
+    segments: list[tuple[float, float]] = []
+    cursor = 0.0
+    for start, end in long_silences:
+        keep_end = min(start + max_pause_sec, end)
+        if keep_end > cursor:
+            segments.append((cursor, keep_end))
+        cursor = max(cursor, end)
+    if cursor < duration:
+        segments.append((cursor, duration))
+    segments = [(round(s, 3), round(e, 3)) for (s, e) in segments if e - s > 0.01]
+    if not segments:
+        raise RuntimeError(f"Nenhum segmento de áudio restante após comprimir pausas: {audio_path}")
+
+    filter_parts: list[str] = []
+    concat_inputs: list[str] = []
+    for idx, (seg_start, seg_end) in enumerate(segments):
+        filter_parts.append(
+            f"[0:a]atrim=start={seg_start}:end={seg_end},asetpts=PTS-STARTPTS[s{idx}]"
+        )
+        concat_inputs.append(f"[s{idx}]")
+    filter_parts.append(
+        f"{''.join(concat_inputs)}concat=n={len(segments)}:v=0:a=1[aout]"
+    )
+    tmp_path = audio_path.with_suffix(".pauses.temp.wav")
+    try:
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-i",
+                str(audio_path),
+                "-filter_complex",
+                ";".join(filter_parts),
+                "-map",
+                "[aout]",
+                "-ac",
+                "1",
+                "-ar",
+                "24000",
+                str(tmp_path),
+            ],
+            check=True,
+            capture_output=True,
+            timeout=120,
+        )
+        shutil.move(str(tmp_path), str(audio_path))
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+
+    new_duration = probe_duration(audio_path)
+    if new_duration <= 0.0:
+        raise RuntimeError(f"Áudio ficou vazio após comprimir pausas: {audio_path}")
+    adjusted = (
+        adjust_word_timestamps_for_pause_compression(words, long_silences, keep_sec=max_pause_sec)
+        if words
+        else None
+    )
+    return new_duration, adjusted
+
+
 class BaseVoiceSynthesizer(ABC):
     last_word_timestamps: list[dict] | None = None
 
@@ -279,6 +531,38 @@ class EdgeTTSVoiceSynthesizer(BaseVoiceSynthesizer):
         self.rate = rate or settings.edge_tts_rate
         self.last_word_timestamps: list[dict] | None = None
 
+    def _fetch_audio(self, text: str, temp_mp3: Path) -> list[dict]:
+        """Busca o MP3 via edge-tts (aiohttp). Retorna os word timestamps."""
+        import edge_tts
+
+        word_timestamps: list[dict] = []
+
+        async def _run():
+            communicate = edge_tts.Communicate(
+                text,
+                self.voice,
+                rate=self.rate,
+                boundary="WordBoundary",
+            )
+            with open(temp_mp3, "wb") as mp3_file:
+                async for chunk in communicate.stream():
+                    chunk_type = chunk.get("type")
+                    if chunk_type == "audio":
+                        mp3_file.write(chunk["data"])
+                    elif chunk_type == "WordBoundary":
+                        start_sec = float(chunk["offset"]) / 10_000_000.0
+                        dur_sec = float(chunk["duration"]) / 10_000_000.0
+                        end_sec = start_sec + dur_sec
+                        word_timestamps.append({
+                            "word": str(chunk["text"]),
+                            "start": round(start_sec, 4),
+                            "end": round(end_sec, 4),
+                            "duration": round(dur_sec, 4),
+                        })
+
+        asyncio.run(_run())
+        return word_timestamps
+
     def synthesize(
         self,
         text: str,
@@ -295,32 +579,7 @@ class EdgeTTSVoiceSynthesizer(BaseVoiceSynthesizer):
         word_timestamps: list[dict] = []
 
         try:
-            import edge_tts
-
-            async def _run():
-                communicate = edge_tts.Communicate(
-                    text,
-                    self.voice,
-                    rate=self.rate,
-                    boundary="WordBoundary",
-                )
-                with open(temp_mp3, "wb") as mp3_file:
-                    async for chunk in communicate.stream():
-                        chunk_type = chunk.get("type")
-                        if chunk_type == "audio":
-                            mp3_file.write(chunk["data"])
-                        elif chunk_type == "WordBoundary":
-                            start_sec = float(chunk["offset"]) / 10_000_000.0
-                            dur_sec = float(chunk["duration"]) / 10_000_000.0
-                            end_sec = start_sec + dur_sec
-                            word_timestamps.append({
-                                "word": str(chunk["text"]),
-                                "start": round(start_sec, 4),
-                                "end": round(end_sec, 4),
-                                "duration": round(dur_sec, 4),
-                            })
-
-            asyncio.run(_run())
+            word_timestamps = self._fetch_audio(text, temp_mp3)
 
             if not shutil.which("ffmpeg"):
                 raise RuntimeError("FFmpeg é obrigatório para converter a síntese Edge-TTS MP3 para WAV.")
@@ -333,7 +592,7 @@ class EdgeTTSVoiceSynthesizer(BaseVoiceSynthesizer):
                         "-i",
                         str(temp_mp3),
                         "-af",
-                        "loudnorm=I=-16:TP=-1.5:LRA=11",
+                        f"loudnorm=I=-16:TP=-1.5:LRA=11,{trailing_silence_trim_filter()}",
                         "-ac",
                         "1",
                         "-ar",
@@ -350,6 +609,11 @@ class EdgeTTSVoiceSynthesizer(BaseVoiceSynthesizer):
             duration = probe_duration(output_path)
             if duration <= 0.0:
                 raise RuntimeError(f"FFprobe retornou duração inválida ({duration}s) para {output_path}")
+
+            # Regra Coragem: pausas internas maiores que 0,3s viram respiração
+            # natural; os word timestamps são deslocados junto para as legendas
+            # continuarem sincronizadas. O silêncio final já foi aparado acima.
+            duration, word_timestamps = compress_long_pauses(output_path, word_timestamps)
 
             if word_timestamps:
                 self.last_word_timestamps = word_timestamps
@@ -373,6 +637,27 @@ class EdgeTTSVoiceSynthesizer(BaseVoiceSynthesizer):
         finally:
             if temp_mp3.exists():
                 temp_mp3.unlink(missing_ok=True)
+
+
+class DirectEdgeTTSVoiceSynthesizer(EdgeTTSVoiceSynthesizer):
+    """Edge-TTS via WebSocket stdlib (edge_ws): funciona atrás do proxy MITM.
+
+    O edge-tts (aiohttp) rejeita o handshake quando o proxy responde
+    ``Connection: upgrade, close`` e fixa o SSL no bundle do certifi (sem o
+    CA do proxy). Este caminho usa framing manual tolerante e o contexto SSL
+    padrão (que honra SSL_CERT_FILE). Mesma voz, mesmo pós-processamento.
+    """
+
+    def _fetch_audio(self, text: str, temp_mp3: Path) -> list[dict]:
+        from viralpanel.studio.edge_ws import synthesize_edge_tts
+
+        mp3_bytes, word_timestamps = synthesize_edge_tts(
+            text,
+            voice=self.voice,
+            rate=self.rate,
+        )
+        temp_mp3.write_bytes(mp3_bytes)
+        return word_timestamps
 
 
 class PreSynthesizedVoice(BaseVoiceSynthesizer):
@@ -482,7 +767,7 @@ class PreSynthesizedVoice(BaseVoiceSynthesizer):
 
 
 class FallbackVoiceSynthesizer(BaseVoiceSynthesizer):
-    """Cadeia de sintetizadores: XTTS v2 (se configurado e com voz de referência) -> Edge-TTS pt-BR -> Mock."""
+    """Cadeia: XTTS v2 -> Edge-TTS direto (WebSocket stdlib) -> Edge-TTS (edge-tts/aiohttp) -> Mock."""
 
     def __init__(self, synthesizers: list[BaseVoiceSynthesizer] | None = None):
         self.last_word_timestamps: list[dict] | None = None
@@ -499,7 +784,13 @@ class FallbackVoiceSynthesizer(BaseVoiceSynthesizer):
                 except Exception as e:
                     logger.warning("Falha ao inicializar XTTS: %s", e)
 
-            # 2. Edge-TTS Neural pt-BR (padrão principal de alta fidelidade)
+            # 2a. Edge-TTS direto via WebSocket stdlib (funciona atrás do proxy MITM)
+            try:
+                self.synthesizers.append(DirectEdgeTTSVoiceSynthesizer(voice=settings.edge_tts_voice, rate=settings.edge_tts_rate))
+            except Exception as e:
+                logger.warning("Falha ao inicializar Edge-TTS direto: %s", e)
+
+            # 2b. Edge-TTS Neural pt-BR via edge-tts (padrão principal de alta fidelidade)
             try:
                 self.synthesizers.append(EdgeTTSVoiceSynthesizer(voice=settings.edge_tts_voice, rate=settings.edge_tts_rate))
             except Exception as e:

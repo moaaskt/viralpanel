@@ -61,6 +61,10 @@ export interface Publication {
   published_at?: string;
   url?: string;
   status: string;
+  title?: string;
+  hook?: string;
+  voice?: string;
+  avatar?: string;
 }
 
 export interface Asset {
@@ -89,34 +93,223 @@ export const fetchStats = async (): Promise<StatsResponse> => {
 };
 
 export const fetchRuns = async (limit: number = 30): Promise<PipelineRun[]> => {
-  const { data } = await api.get<PipelineRun[]>(`/runs?limit=${limit}`);
-  return data;
+  const { items } = await fetchRunsPage({ page_size: limit });
+  return items;
 };
 
 export const fetchVideos = async (limit: number = 50): Promise<SourceVideo[]> => {
-  const { data } = await api.get<SourceVideo[]>(`/videos?limit=${limit}`);
-  return data;
+  const { items } = await fetchVideosPage({ page_size: limit });
+  return items;
 };
 
 export const fetchScripts = async (videoId?: string): Promise<Script[]> => {
-  const url = videoId ? `/scripts?source_video_id=${videoId}` : '/scripts';
-  const { data } = await api.get<Script[]>(url);
-  return data;
+  const { items } = await fetchScriptsPage(
+    videoId ? { source_video_id: videoId } : {}
+  );
+  return items;
 };
 
 export const fetchPublications = async (limit: number = 50): Promise<Publication[]> => {
-  const { data } = await api.get<Publication[]>(`/publications?limit=${limit}`);
-  return data;
+  const { items } = await fetchPublicationsPage({ page_size: limit });
+  return items;
 };
 
 export const fetchAssets = async (scriptId?: string): Promise<Asset[]> => {
-  const url = scriptId ? `/assets?script_id=${scriptId}` : '/assets';
-  const { data } = await api.get<Asset[]>(url);
-  return data;
+  const { items } = await fetchAssetsPage(
+    scriptId ? { script_id: scriptId } : {}
+  );
+  return items;
 };
 
 export const triggerPipeline = async (): Promise<TriggerResponse> => {
   const { data } = await api.post<TriggerResponse>('/runs/trigger');
+  return data;
+};
+
+// ------------------------------------------------------------------
+// Observabilidade (nova aba) + listas paginadas (seção 5 do plano)
+// ------------------------------------------------------------------
+
+export interface ComponentHealth {
+  name: string;
+  label: string;
+  status: string;
+  latency_ms?: number | null;
+  detail: string;
+}
+
+export interface QueueSummary {
+  queued: number;
+  active: number;
+  reserved: number;
+  scheduled: number;
+  workers: number;
+}
+
+export interface OverviewResponse {
+  status: string;
+  checked_at: string;
+  components: ComponentHealth[];
+  queue: QueueSummary;
+  running_runs: number;
+  failed_runs_24h: number;
+  last_run?: PipelineRun | null;
+}
+
+export interface QueueTask {
+  id: string;
+  name: string;
+  state: string;
+  worker?: string | null;
+  args_summary?: string | null;
+  waiting_seconds?: number | null;
+  eta?: string | null;
+}
+
+export interface QueueResponse {
+  queued: number;
+  active: number;
+  reserved: number;
+  scheduled: number;
+  tasks: QueueTask[];
+  checked_at: string;
+}
+
+export interface WorkerInfo {
+  name: string;
+  status: string;
+  queues: string[];
+  active_tasks: number;
+}
+
+export interface WorkersResponse {
+  workers: WorkerInfo[];
+  checked_at: string;
+}
+
+export interface FailureItem {
+  kind: string;
+  id: string;
+  title: string;
+  stage?: string | null;
+  status: string;
+  occurred_at: string;
+  duration_seconds?: number | null;
+  error_message?: string | null;
+  platform?: string | null;
+  retryable: boolean;
+}
+
+export interface PageResult<T> {
+  items: T[];
+  total: number;
+}
+
+export interface RetryRunResponse {
+  run_id: string;
+  task_id: string;
+  retry_of: string;
+  message: string;
+}
+
+export interface ListParams {
+  page?: number;
+  page_size?: number;
+  sort_by?: string;
+  sort_dir?: 'asc' | 'desc';
+  status?: string;
+  [key: string]: string | number | undefined;
+}
+
+const buildListQuery = (params: ListParams = {}) => {
+  const search = new URLSearchParams();
+  if (params.page !== undefined) search.set('page', String(params.page));
+  if (params.page_size !== undefined) search.set('page_size', String(params.page_size));
+  if (params.sort_by) search.set('sort_by', params.sort_by);
+  if (params.sort_dir) search.set('sort_dir', params.sort_dir);
+  if (params.status) search.set('status', params.status);
+  for (const [key, value] of Object.entries(params)) {
+    if (['page', 'page_size', 'sort_by', 'sort_dir', 'status'].includes(key)) continue;
+    if (value !== undefined && value !== '') search.set(key, String(value));
+  }
+  const query = search.toString();
+  return query ? `?${query}` : '';
+};
+
+const readPageResult = <T,>(data: T[], headers: { [key: string]: unknown }): PageResult<T> => ({
+  items: data,
+  total: Number(headers['x-total-count'] ?? data.length),
+});
+
+export const fetchOverview = async (): Promise<OverviewResponse> => {
+  const { data } = await api.get<OverviewResponse>('/observability/overview');
+  return data;
+};
+
+export const fetchQueueDetail = async (): Promise<QueueResponse> => {
+  const { data } = await api.get<QueueResponse>('/observability/queue');
+  return data;
+};
+
+export const fetchWorkers = async (): Promise<WorkersResponse> => {
+  const { data } = await api.get<WorkersResponse>('/observability/workers');
+  return data;
+};
+
+export const fetchFailures = async (params: ListParams = {}): Promise<PageResult<FailureItem>> => {
+  const { data, headers } = await api.get<FailureItem[]>(
+    `/observability/failures${buildListQuery(params)}`
+  );
+  return readPageResult(data, headers);
+};
+
+export const fetchRunsPage = async (params: ListParams = {}): Promise<PageResult<PipelineRun>> => {
+  const { data, headers } = await api.get<PipelineRun[]>(`/runs${buildListQuery(params)}`);
+  return readPageResult(data, headers);
+};
+
+export const fetchVideosPage = async (params: ListParams = {}): Promise<PageResult<SourceVideo>> => {
+  const { data, headers } = await api.get<SourceVideo[]>(`/videos${buildListQuery(params)}`);
+  return readPageResult(data, headers);
+};
+
+export const fetchScriptsPage = async (
+  params: ListParams & { source_video_id?: string } = {}
+): Promise<PageResult<Script>> => {
+  const { data, headers } = await api.get<Script[]>(`/scripts${buildListQuery(params)}`);
+  return readPageResult(data, headers);
+};
+
+export const fetchPublicationsPage = async (
+  params: ListParams & { platform?: string; asset_id?: string } = {}
+): Promise<PageResult<Publication>> => {
+  const { data, headers } = await api.get<Publication[]>(
+    `/publications${buildListQuery(params)}`
+  );
+  return readPageResult(data, headers);
+};
+
+export const fetchAssetsPage = async (
+  params: ListParams & { script_id?: string; asset_type?: string } = {}
+): Promise<PageResult<Asset>> => {
+  const { data, headers } = await api.get<Asset[]>(`/assets${buildListQuery(params)}`);
+  return readPageResult(data, headers);
+};
+
+export const retryRun = async (runId: string, origin = 'observability'): Promise<RetryRunResponse> => {
+  const { data } = await api.post<RetryRunResponse>(
+    `/runs/${runId}/retry?origin=${encodeURIComponent(origin)}`
+  );
+  return data;
+};
+
+export const retryPublication = async (
+  publicationId: string,
+  origin = 'observability'
+): Promise<Publication> => {
+  const { data } = await api.post<Publication>(
+    `/publications/${publicationId}/retry?origin=${encodeURIComponent(origin)}`
+  );
   return data;
 };
 

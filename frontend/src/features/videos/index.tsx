@@ -37,29 +37,41 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { formatNumber } from '@/lib/format'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { ServerPagination } from '@/components/data-table/server-pagination'
+import { SortableHead } from '@/components/data-table/sortable-head'
+import { useListSearchActions } from '@/hooks/use-list-search'
+import { useNavigate, useSearch } from '@tanstack/react-router'
 import {
   fetchHealth,
-  fetchVideos,
+  fetchVideosPage,
   fetchScripts,
   type HealthResponse,
   type SourceVideo,
   type Script,
 } from '@/services/api'
 
-function formatNumber(num?: number | string) {
-  if (num === undefined || num === null || num === '-') return '-'
-  const n = typeof num === 'string' ? parseFloat(num) : num
-  if (isNaN(n)) return String(num)
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`
-  return n.toLocaleString('pt-BR')
-}
-
 export function VideosPage() {
   const [health, setHealth] = useState<HealthResponse | null>(null)
   const [videos, setVideos] = useState<SourceVideo[]>([])
+  const [videosTotal, setVideosTotal] = useState(0)
   const [loading, setLoading] = useState(false)
   const hasLoadedRef = useRef(false)
+  const search = useSearch({ from: '/_authenticated/videos/' })
+  const navigate = useNavigate({ from: '/videos/' })
+  const { goToPage, changePageSize, changeSort, changeFilter } =
+    useListSearchActions(search, (patch) =>
+      navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true }),
+    )
+  const currentSortBy = search.sort_by ?? 'score'
+  const currentSortDir = search.sort_dir ?? 'desc'
 
   // Script dialog state
   const [selectedVideo, setSelectedVideo] = useState<SourceVideo | null>(null)
@@ -81,8 +93,15 @@ export function VideosPage() {
     const showLoading = !silent || !hasLoadedRef.current
     try {
       if (showLoading) setLoading(true)
-      const vData = await fetchVideos(50)
-      setVideos(vData)
+      const vData = await fetchVideosPage({
+        page: search.page,
+        page_size: search.page_size,
+        sort_by: search.sort_by,
+        sort_dir: search.sort_dir,
+        status: search.status,
+      })
+      setVideos(vData.items)
+      setVideosTotal(vData.total)
       hasLoadedRef.current = true
     } catch (err: unknown) {
       toast.error('Erro ao carregar vídeos minerados', {
@@ -91,7 +110,7 @@ export function VideosPage() {
     } finally {
       if (showLoading) setLoading(false)
     }
-  }, [])
+  }, [search.page, search.page_size, search.sort_by, search.sort_dir, search.status])
 
   useEffect(() => {
     let active = true
@@ -158,7 +177,7 @@ export function VideosPage() {
       <Main className='flex flex-col gap-6 p-4 sm:p-6 lg:p-8 max-w-[1600px] mx-auto w-full'>
         <Card className='rounded-xl border border-border/80 bg-card shadow-xs'>
           <CardHeader className='p-5 pb-3 border-b border-border/60'>
-            <div className='flex items-center justify-between'>
+            <div className='flex items-center justify-between gap-3 flex-wrap'>
               <div>
                 <CardTitle className='text-sm font-bold uppercase tracking-wider text-foreground'>
                   Acervo de Vídeos Descobertos
@@ -167,9 +186,29 @@ export function VideosPage() {
                   Ordenados por Score Viral calculado pela taxa de engajamento do TikTok
                 </CardDescription>
               </div>
-              <span className='inline-flex items-center px-2 py-0.5 rounded text-xs font-bold text-white bg-slate-900 dark:bg-slate-800'>
-                {videos.length} {videos.length === 1 ? 'vídeo' : 'vídeos'}
-              </span>
+              <div className='flex items-center gap-2'>
+                <Select
+                  value={search.status ?? 'all'}
+                  onValueChange={(value) =>
+                    changeFilter({ status: value === 'all' ? undefined : value })
+                  }
+                >
+                  <SelectTrigger className='h-8 w-40 text-xs'>
+                    <SelectValue placeholder='Todos os status' />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value='all'>Todos os status</SelectItem>
+                    <SelectItem value='pending'>Pendente</SelectItem>
+                    <SelectItem value='approved'>Aprovado</SelectItem>
+                    <SelectItem value='awaiting_approval'>Aguardando aprovação</SelectItem>
+                    <SelectItem value='produced'>Produzido</SelectItem>
+                    <SelectItem value='rejected'>Rejeitado</SelectItem>
+                  </SelectContent>
+                </Select>
+                <span className='inline-flex items-center px-2 py-0.5 rounded text-xs font-bold text-white bg-slate-900 dark:bg-slate-800'>
+                  {videosTotal} {videosTotal === 1 ? 'vídeo' : 'vídeos'}
+                </span>
+              </div>
             </div>
           </CardHeader>
           <CardContent className='p-0'>
@@ -188,10 +227,28 @@ export function VideosPage() {
                     <TableRow className='hover:bg-transparent border-b border-border/60'>
                       <TableHead className='text-xs font-bold text-foreground py-2.5 pl-5'>Plataforma</TableHead>
                       <TableHead className='text-xs font-bold text-foreground py-2.5'>Autor & Título</TableHead>
-                      <TableHead className='text-xs font-bold text-foreground py-2.5'>Score Viral</TableHead>
+                      <SortableHead
+                        label='Score Viral'
+                        sortKey='score'
+                        currentSortBy={currentSortBy}
+                        currentSortDir={currentSortDir}
+                        onSort={(key) => changeSort(key, currentSortBy, currentSortDir)}
+                      />
                       <TableHead className='text-xs font-bold text-foreground py-2.5'>Métricas Estimadas</TableHead>
-                      <TableHead className='text-xs font-bold text-foreground py-2.5'>Coletado Em</TableHead>
-                      <TableHead className='text-xs font-bold text-foreground py-2.5'>Status</TableHead>
+                      <SortableHead
+                        label='Coletado Em'
+                        sortKey='collected_at'
+                        currentSortBy={currentSortBy}
+                        currentSortDir={currentSortDir}
+                        onSort={(key) => changeSort(key, currentSortBy, currentSortDir)}
+                      />
+                      <SortableHead
+                        label='Status'
+                        sortKey='status'
+                        currentSortBy={currentSortBy}
+                        currentSortDir={currentSortDir}
+                        onSort={(key) => changeSort(key, currentSortBy, currentSortDir)}
+                      />
                       <TableHead className='text-xs font-bold text-foreground py-2.5 pr-5 text-right'>Ações</TableHead>
                     </TableRow>
                   </TableHeader>
@@ -274,6 +331,15 @@ export function VideosPage() {
                   </TableBody>
                 </Table>
               </div>
+            )}
+            {videosTotal > 0 && (
+              <ServerPagination
+                page={search.page}
+                pageSize={search.page_size}
+                total={videosTotal}
+                onPageChange={goToPage}
+                onPageSizeChange={changePageSize}
+              />
             )}
           </CardContent>
         </Card>

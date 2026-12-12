@@ -1,0 +1,66 @@
+# Perfil de canal: Zunto — baseado na skill zunto-growth
+channel_id: zunto
+display_name: "Zunto!"
+language: pt-BR
+timezone: America/Sao_Paulo
+
+brand:
+  promise: "Você não sabia. Agora sabe. ⚡"
+  character: "Zunto — mascote menino de fone de ouvido, moletom preto ZUNTO!, joinha, círculo dourado"
+  colors: { primary: "#FACC15", secondary: "#0A0A0A" }
+  caption_style: word_by_word_yellow
+  tone: "rápido, surpreso, divertido, conversa em português do Brasil, sem enrolação"
+  format: "Um fato que você não sabia — vertical 9:16, um fato só por vídeo, sem contagem, reações do mascote e cenas no estilo meme"
+
+# Zunto é mascote: substitui o avatar/voz do criador no Studio
+studio:
+  avatar_source: assets/zunto_mascot.png      # mascote oficial, já existe no repo
+  layout: reaction                             # formato de referência: cenas + mascote PIP no canto inferior esquerdo, logo acima da legenda
+  layout_fallback: full_avatar                 # só quando não há cenas/vídeo-fonte real
+  # Área segura oficial 1080x1920 (especificação do Moacir, 2026-12-11):
+  # legenda e selo ficam ENTRE as alturas 250 e 1400 e a pelo menos 160px da
+  # borda direita (borda direita de qualquer legenda ou selo <= x=920).
+  safe_area: { top: 250, bottom: 1400, right_edge_max: 920 }
+  voice: { engine: edge_tts, voice: pt-BR-AntonioNeural, rate: "+8%" }  # troque se o Zunto tiver outra voz
+  target_duration_s: [30, 45]
+
+discovery:
+  # Só inspira TEMA e ESTRUTURA. O roteiro é sempre original.
+  niches: [curiosidades, voce sabia, fatos bizarros, misterios]
+  hashtags: ["#curiosidades", "#vocesabia", "#fatosbizarros"]
+  topic_rotation: [animais, corpo humano, espaco, misterios, historia bizarra, tecnologia, comida, oceano]
+  avoid_same_topic_within_days: 2
+
+script:
+  facts_per_video: 1
+  max_words_per_sentence: 12
+  require_loop_ending: true
+  require_audience_question: true
+  require_fact_sources: true
+  require_fact_verification: true
+  banned_openers: ["Oi, eu sou o Zunto", "Olá pessoal", "Fala galera"]
+
+# Regra dura da skill: nada publica sem aprovação
+approval:
+  mode: supervised          # força RD01 ligado para este canal
+  channel: telegram
+
+# Distribuição diária — grade aprovada 2026-12-11 (médias de estudos p/ o Brasil;
+# trocar pelos dados próprios do Insights após 2-3 semanas).
+# slots = seg-sex; slots_weekend = sáb-dom. TikTok: volume vence horário (3/dia);
+# Instagram: 1 Reel bom/dia vale mais que 3 fracos (1-2/dia); YouTube: consistência
+# pesa mais que o horário exato. Facebook não tem publicador no pipeline: o horário
+# pretendido é o mesmo do Instagram e vai no resumo p/ o Muse tratar via conector.
+distribution:
+  daily_videos: 3   # o ViralPanel prevê 6, mas esta distribuição usa só 3 (máx. de slots do TikTok)
+  platforms:
+    tiktok:    { per_day: 3, slots: ["08:00", "12:30", "19:30"], slots_weekend: ["11:00", "15:00", "19:00"], hashtags_max: 5 }
+    youtube:   { per_day: 2, min_per_day: 1, slots: ["12:30", "21:00"], slots_weekend: ["11:00"] }   # bio promete Short diário; 1/dia no fim de semana
+    instagram: { per_day: 2, slots: ["12:00", "20:00"], slots_weekend: ["11:00", "14:00"], hashtags_max: 5 }
+  strip_watermark: true
+
+metrics:
+  key_metric: avg_retention
+  weights: { shares: 3, comments: 2, likes: 1 }
+  min_videos_before_conclusions: 10
+  feed_back_into_topic_rotation: true    # RD03
