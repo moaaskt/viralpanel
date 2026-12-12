@@ -37,6 +37,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { formatNumber } from '@/lib/format'
 import {
   Select,
   SelectContent,
@@ -56,15 +57,6 @@ import {
   type SourceVideo,
   type Script,
 } from '@/services/api'
-
-function formatNumber(num?: number | string) {
-  if (num === undefined || num === null || num === '-') return '-'
-  const n = typeof num === 'string' ? parseFloat(num) : num
-  if (isNaN(n)) return String(num)
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`
-  return n.toLocaleString('pt-BR')
-}
 
 export function VideosPage() {
   const [health, setHealth] = useState<HealthResponse | null>(null)
